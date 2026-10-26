@@ -114,19 +114,19 @@
 			"name": "chr_head_round",
 			"slot": "head",
 			"default": true,
-			"tris": 56
+			"tris": 68
 		},
 		{
 			"name": "chr_head_square",
 			"slot": "head",
 			"default": false,
-			"tris": 60
+			"tris": 72
 		},
 		{
 			"name": "chr_head_long",
 			"slot": "head",
 			"default": false,
-			"tris": 48
+			"tris": 60
 		},
 		{
 			"name": "chr_face_plain",
@@ -168,31 +168,31 @@
 			"name": "chr_torso_tunic",
 			"slot": "torso",
 			"default": true,
-			"tris": 104
+			"tris": 116
 		},
 		{
 			"name": "chr_torso_robe",
 			"slot": "torso",
 			"default": false,
-			"tris": 128
+			"tris": 140
 		},
 		{
 			"name": "chr_torso_jerkin",
 			"slot": "torso",
 			"default": false,
-			"tris": 128
+			"tris": 140
 		},
 		{
 			"name": "chr_torso_apron",
 			"slot": "torso",
 			"default": false,
-			"tris": 140
+			"tris": 152
 		},
 		{
 			"name": "chr_arms_bare",
 			"slot": "arms",
 			"default": false,
-			"tris": 104
+			"tris": 144
 		},
 		{
 			"name": "chr_arms_sleeve",
