@@ -155,16 +155,24 @@ def roof_slope(mb):
 
 
 def roof_ridge(mb):
-	"""용마루 덮개. 두 경사면이 만나는 선을 가린다."""
-	mb.wedge((0.0, 0.0, 0.06), (0.34, MODULE, 0.16), 'fix.thatch_old', axis='y')
+	"""용마루 덮개. 두 경사면이 만나는 선을 가린다.
+
+	경사면(roof_slope)은 X 로 2 m 폭이고 Y 방향으로 기운다. 그러니 두 면이 만나는
+	선도 X 를 따라 눕는다. axis='y' 로 두면 용마루가 지붕을 가로질러 놓인다.
+	"""
+	mb.wedge((0.0, 0.0, 0.06), (MODULE, 0.34, 0.16), 'fix.thatch_old', axis='x')
 
 
 def roof_gable(mb):
-	"""박공 — 지붕 양 끝의 삼각 벽."""
+	"""박공 — 건물 끝을 막는 삼각 벽.
+
+	밑변이 한 칸(Y 로 MODULE)이고 두께가 X 다. 반대로 두면 두께 0.2 m 짜리
+	삼각형이 2 m 길이로 늘어난 판자가 된다.
+	"""
 	rise = MODULE * 0.5 * math.tan(PITCH)
 
-	mb.wedge((0.0, 0.0, rise * 0.5), (MODULE, WALL_T, rise), 'fix.wood_weathered', axis='x')
-	mb.block((0.0, 0.0, 0.04), (MODULE, WALL_T * 1.1, 0.10), 'fix.wood_dark')
+	mb.wedge((0.0, 0.0, rise * 0.5), (WALL_T, MODULE, rise), 'fix.wood_weathered', axis='x')
+	mb.block((0.0, 0.0, 0.04), (WALL_T * 1.1, MODULE, 0.10), 'fix.wood_dark')
 
 
 def floor_tile(mb):
@@ -539,12 +547,16 @@ BLUEPRINTS = [
 			{'mesh': 'prop_house_corner', 'at': [3, -1, 0], 'yaw': 0},
 			{'mesh': 'prop_house_corner', 'at': [-1, 1, 0], 'yaw': 0},
 			{'mesh': 'prop_house_corner', 'at': [3, 1, 0], 'yaw': 0},
-			{'mesh': 'prop_house_roof_slope', 'at': [0, 0, 2.4], 'yaw': 0},
-			{'mesh': 'prop_house_roof_slope', 'at': [2, 0, 2.4], 'yaw': 0},
-			{'mesh': 'prop_house_roof_slope', 'at': [0, 0, 2.4], 'yaw': 180},
-			{'mesh': 'prop_house_roof_slope', 'at': [2, 0, 2.4], 'yaw': 180},
-			{'mesh': 'prop_house_roof_ridge', 'at': [0, 0, 3.24], 'yaw': 0},
-			{'mesh': 'prop_house_roof_ridge', 'at': [2, 0, 3.24], 'yaw': 0},
+			# roof_slope 는 원점이 처마, local +Y 끝이 용마루다.
+			# 용마루를 건물 한가운데(y=0)에 두려면 처마를 y=-1 / +1 에 놓는다.
+			{'mesh': 'prop_house_roof_slope', 'at': [0, -1, 2.4], 'yaw': 0},
+			{'mesh': 'prop_house_roof_slope', 'at': [2, -1, 2.4], 'yaw': 0},
+			{'mesh': 'prop_house_roof_slope', 'at': [0, 1, 2.4], 'yaw': 180},
+			{'mesh': 'prop_house_roof_slope', 'at': [2, 1, 2.4], 'yaw': 180},
+			{'mesh': 'prop_house_roof_ridge', 'at': [0, 0, 3.239], 'yaw': 0},
+			{'mesh': 'prop_house_roof_ridge', 'at': [2, 0, 3.239], 'yaw': 0},
+			{'mesh': 'prop_house_roof_gable', 'at': [-1, 0, 2.4], 'yaw': 0},
+			{'mesh': 'prop_house_roof_gable', 'at': [3, 0, 2.4], 'yaw': 0},
 		],
 	},
 	{
@@ -555,7 +567,7 @@ BLUEPRINTS = [
 			{'mesh': 'prop_furn_bench', 'at': [1.2, 0.2, 0], 'yaw': 0},
 			{'mesh': 'prop_furn_bench', 'at': [1.2, 1.4, 0], 'yaw': 0},
 			{'mesh': 'prop_furn_table', 'at': [3.6, 0.8, 0], 'yaw': 0},
-			{'mesh': 'prop_furn_stool', 'at': [3.0, 0.8, 0], 'yaw': 0},
+			{'mesh': 'prop_furn_stool', 'at': [2.9, 1.7, 0], 'yaw': 0},
 			{'mesh': 'prop_furn_barrel', 'at': [0.4, 3.2, 0], 'yaw': 0},
 			{'mesh': 'prop_furn_barrel', 'at': [1.0, 3.3, 0], 'yaw': 0},
 			{'mesh': 'prop_furn_shelf', 'at': [2.4, 3.7, 0], 'yaw': 180},

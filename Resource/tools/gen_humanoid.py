@@ -56,19 +56,28 @@ R_SHIN = (0.058, 0.042)
 # ────────────────────────────────────────────────────────────
 
 def _skull_common(mb, mat='slot.skin'):
-	"""턱·귀 — 세 머리 모양이 공유한다."""
-	mb.block((0.000, -0.012, 1.533), (0.132, 0.150, 0.062), mat,
-	         taper=1.12, bone='head')
+	"""턱·광대·귀 — 세 머리 모양이 공유한다.
+
+	턱은 두개골 **안에서 시작해** 아래로 내려야 한다. 전처럼 밑에 따로 붙이면
+	두개골과 턱 사이에 단이 생겨 머리가 두 조각으로 보인다.
+	"""
+	mb.block((0.000, -0.012, 1.546), (0.136, 0.154, 0.090), mat,
+	         taper=0.86, bone='head')
+
+	# 광대 — 얼굴이 앞면에 붙인 판이 아니라 덩어리로 읽히게 한다.
+	# 두개골 밖으로 모서리가 나오지 않을 만큼만. 넓으면 그 자체가 판이 된다.
+	mb.block((0.000, -0.040, 1.592), (0.124, 0.098, 0.070), mat,
+	         taper=0.84, taper_y=0.78, bone='head')
 
 	for x in (0.090, -0.090):
-		mb.block((x, 0.004, 1.618), (0.022, 0.044, 0.056), mat,
+		mb.block((x, 0.004, 1.618), (0.024, 0.046, 0.058), mat,
 		         taper=0.80, bone='head')
 
 
 def head_round(mb):
 	"""둥근 머리 — 기본형."""
 	mb.ico((0.000, -0.004, 1.628), 0.100, 'slot.skin',
-	       scale=(0.86, 0.96, 1.02), bone='head', smooth=True)
+	       scale=(0.86, 0.96, 1.02), bone='head', smooth=False)
 
 	_skull_common(mb)
 
@@ -169,15 +178,18 @@ def face_elder(mb):
 # ────────────────────────────────────────────────────────────
 
 def hair_short(mb):
-	mb.block((0.000, 0.000, 1.706), (0.180, 0.196, 0.064), 'slot.hair',
-	         taper=0.78, bone='head')
-	mb.block((0.000, 0.052, 1.646), (0.168, 0.096, 0.074), 'slot.hair',
+	# 두개골(반지름 0.086~0.102)을 감싸는 돔. 얇고 넓은 판을 위에 얹으면
+	# 챙이 생겨 모자처럼 보인다 — 위로 갈수록 좁히는 것이 핵심이다.
+	# 밑면을 눈(1.646)보다 위에 둔다. 더 내리면 앞머리가 눈을 덮는다.
+	mb.block((0.000, 0.008, 1.702), (0.186, 0.202, 0.078), 'slot.hair',
+	         taper=0.58, taper_y=0.64, bone='head')
+	mb.block((0.000, 0.052, 1.640), (0.170, 0.100, 0.102), 'slot.hair',
 	         taper=0.92, bone='head')
 
 
 def hair_long(mb):
-	mb.block((0.000, 0.000, 1.708), (0.184, 0.200, 0.062), 'slot.hair',
-	         taper=0.80, bone='head')
+	mb.block((0.000, 0.008, 1.704), (0.188, 0.204, 0.080), 'slot.hair',
+	         taper=0.58, taper_y=0.64, bone='head')
 
 	# 뒤로 흘러내리는 머리 — 목과 등 위쪽을 덮는다
 	mb.block((0.000, 0.062, 1.628), (0.172, 0.082, 0.136), 'slot.hair',
@@ -194,10 +206,10 @@ def hair_long(mb):
 
 
 def hair_bun(mb):
-	mb.block((0.000, 0.000, 1.704), (0.178, 0.194, 0.060), 'slot.hair',
-	         taper=0.80, bone='head')
+	mb.block((0.000, 0.008, 1.700), (0.182, 0.198, 0.078), 'slot.hair',
+	         taper=0.58, taper_y=0.64, bone='head')
 	mb.ico((0.000, 0.088, 1.700), 0.052, 'slot.hair',
-	       scale=(0.92, 0.80, 0.86), bone='head')
+	       scale=(0.92, 0.80, 0.86), bone='head', smooth=False)
 
 
 def headgear_hood(mb):
@@ -255,8 +267,10 @@ def _torso_stack(mb, mat, pad=0.0, hem_z=None, hem_mat=None):
 	         mat, taper=1.12, bone='spine_02')
 	mb.block((0.000, -0.004, 1.246), (2 * (CHEST_W + p), 2 * (CHEST_D + p), 0.120),
 	         mat, taper=1.06, bone='chest')
-	mb.block((0.000, 0.000, 1.356), (2 * (SHLD_W + p), 2 * (SHLD_D + p), 0.106),
-	         mat, taper=0.88, taper_y=0.92, bone='chest')
+	# 어깨 — 팔 뿌리(x 0.165)까지 닿게 넓힌다. 좁으면 삼각근 덩어리가
+	# 몸통 밖에 홀로 떠 보인다.
+	mb.block((0.000, 0.000, 1.352), (2 * (SHLD_W + p) * 1.12, 2 * (SHLD_D + p), 0.118),
+	         mat, taper=0.86, taper_y=0.92, bone='chest')
 
 	if hem_z is not None:
 		mb.block((0.000, 0.000, hem_z), (2 * (HIP_W + p) * 1.04, 2 * (HIP_D + p) * 1.04, 0.022),
@@ -264,8 +278,22 @@ def _torso_stack(mb, mat, pad=0.0, hem_z=None, hem_mat=None):
 
 
 def _neck(mb, mat='slot.skin'):
-	mb.limb((0.000, 0.004, 1.418), (0.000, 0.004, 1.534), 0.050, 0.044,
-	        mat, bone='neck', sides=6)
+	"""목 — 몸통 안에서 시작해 두개골 안까지 올라간다.
+
+	전에는 어깨선(1.418)에서 턱밑(1.534)까지만, 그것도 반지름 0.050 으로 가늘게
+	세워 두어서 머리가 가는 막대 위에 떠 있는 것처럼 보였다. 4족에서 겪은 것과
+	같은 문제다 — 양 끝을 이웃 덩어리 **안에** 묻어야 이어져 보인다.
+
+	아래 토막은 chest 에, 위 토막은 neck 에 묶는다. 전부 neck 에 묶으면
+	고개를 돌릴 때 가슴 속에 든 부분까지 따라 돌아 몸통을 뚫는다.
+
+	sides 를 5 로 둔 것도 의도다 — build.limb 은 6 이상이면 스무스 셰이딩을 켜는데,
+	나머지 파츠가 전부 플랫이라 목만 매끈하면 혼자 붕 뜬다.
+	"""
+	mb.limb((0.000, 0.006, 1.336), (0.000, 0.004, 1.448), 0.084, 0.070,
+	        mat, bone='chest', sides=5)
+	mb.limb((0.000, 0.004, 1.432), (0.000, 0.002, 1.566), 0.070, 0.060,
+	        mat, bone='neck', sides=5)
 
 
 def torso_tunic(mb):
@@ -336,12 +364,19 @@ def _arm_side(mb, s, r_upper, r_lower, mat, cap=True):
 	b0, b1, b_lower = seg['lowerarm']
 
 	if cap:
-		# 어깨 삼각근 — 이게 없으면 팔이 몸통에 꽂힌 막대로 보인다
-		mb.ico(tuple(a0), r_upper[0] * 1.24, mat,
-		       scale=(1.0, 0.86, 0.92), bone=b_upper)
+		# 어깨 삼각근 — 이게 없으면 팔이 몸통에 꽂힌 막대로 보인다.
+		# 납작하게 눌러 몸통 쪽으로 내려 묻는다. 동그란 구를 어깨높이에 그대로
+		# 두면 몸에 붙인 공처럼 보인다 (플랫 셰이딩도 같은 이유다).
+		mb.ico((a0.x - 0.010, a0.y, a0.z - 0.016), r_upper[0] * 1.16, mat,
+		       scale=(1.06, 0.88, 0.76), bone=b_upper, smooth=False)
 
 	mb.limb(a0, a1, r_upper[0], r_upper[1], mat, bone=b_upper, sides=5)
 	mb.limb(b0, b1, r_lower[0], r_lower[1], mat, bone=b_lower, sides=5)
+
+	# 팔꿈치 — 무릎에는 있는데 여기엔 없어서 팔을 굽히면 틈이 벌어졌다.
+	# 아래팔 본에 묶어야 아래팔을 따라 돈다.
+	mb.ico(tuple(a1), r_upper[1] * 1.10, mat,
+	       scale=(1.0, 1.0, 0.88), bone=b_lower, smooth=False)
 
 
 def arms_bare(mb):
@@ -357,7 +392,7 @@ def arms_sleeve(mb):
 	a0, a1, b_upper = seg['upperarm']
 	b0, b1, b_lower = seg['lowerarm']
 
-	mb.ico(tuple(a0), 0.078, 'slot.cloth_main', scale=(1.0, 0.88, 0.94), bone=b_upper)
+	mb.ico(tuple(a0), 0.078, 'slot.cloth_main', scale=(1.0, 0.88, 0.94), bone=b_upper, smooth=False)
 	mb.limb(a0, a1, 0.072, 0.058, 'slot.cloth_main', bone=b_upper, sides=5)
 	mb.limb(b0, b0.lerp(b1, 0.72), 0.058, 0.050,
 	        'slot.cloth_main', bone=b_lower, sides=5)
@@ -377,7 +412,7 @@ def arms_bracer(mb):
 	a0, a1, b_upper = seg['upperarm']
 	b0, b1, b_lower = seg['lowerarm']
 
-	mb.ico(tuple(a0), 0.072, 'slot.leather', scale=(1.0, 0.88, 0.94), bone=b_upper)
+	mb.ico(tuple(a0), 0.072, 'slot.leather', scale=(1.0, 0.88, 0.94), bone=b_upper, smooth=False)
 	mb.limb(a0, a1, 0.060, 0.048, 'slot.skin', bone=b_upper, sides=5)
 	mb.limb(b0, b1, 0.048, 0.039, 'slot.skin', bone=b_lower, sides=5)
 
@@ -434,7 +469,7 @@ def _leg_side(mb, s, r_thigh, r_shin, mat):
 	mb.limb(s0, s1, r_shin[0], r_shin[1], mat, bone=b_shin, sides=5)
 
 	# 무릎 — 관절이 접힐 때 빈틈이 생기지 않게 덩어리 하나를 끼운다
-	mb.ico(tuple(t1), r_thigh[1] * 1.08, mat, scale=(1.0, 1.0, 0.86), bone=b_shin)
+	mb.ico(tuple(t1), r_thigh[1] * 1.08, mat, scale=(1.0, 1.0, 0.86), bone=b_shin, smooth=False)
 
 
 def legs_trouser(mb):

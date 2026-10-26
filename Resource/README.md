@@ -67,6 +67,7 @@ Resource/
     gen_anim_graph.py     애니메이션 조합 정보 (bpy 불필요)
     check.py              굽기 전 정의 검증 (bpy 불필요)
     verify_export.py      구워진 glTF 검증 (bpy 불필요)
+    render_preview.py     확인용 프리뷰 렌더 22장 (조립 청사진 포함)
     common/
       palette.py            색 — 기존 2D 코드에서 뽑아 3D 알베도로 올린 값
       build.py              MeshBuilder — 블록·막대·쐐기·구로 로우폴리 조립

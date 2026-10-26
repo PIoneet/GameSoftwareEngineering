@@ -350,6 +350,96 @@ def preview_pose():
 		render('pose_wolf_' + clip)
 
 
+def _append_object(blend, name):
+	"""다른 .blend 에서 오브젝트 하나를 가져온다. 청사진이 여러 그룹에 걸칠 때 필요하다."""
+	path = os.path.join(ROOT, 'blend', blend)
+	directory = os.path.join(path, 'Object') + os.sep
+
+	try:
+		bpy.ops.wm.append(directory=directory, filename=name)
+	except RuntimeError:
+		return None
+
+	obj = bpy.data.objects.get(name)
+
+	if obj is not None:
+		obj.hide_render = True
+
+	return obj
+
+
+def preview_blueprint():
+	"""청사진대로 실제로 조립해 본다.
+
+	지금까지 "2 m 격자에 맞춰 만들었다" 고 적어만 두고 **조립해서 확인한 적이 없었다.**
+	벽이 정말 틈 없이 물리는지, 지붕이 벽 위에 얹히는지는 세워 봐야 안다.
+	"""
+	data = read_json('prop_catalog.json')
+
+	if data is None:
+		return
+
+	source = {}
+
+	for group, blend in (('structure', 'props_structure.blend'),
+	                     ('furniture', 'props_furniture.blend'),
+	                     ('tools', 'props_tools.blend')):
+		for item in data['groups'].get(group, {}).get('items', []):
+			source[item['name']] = blend
+
+	for bp in data['blueprints']:
+		needed = {p['mesh'] for p in bp['pieces']}
+		blends = sorted({source[m] for m in needed if m in source})
+
+		if not blends:
+			continue
+
+		load(blends[0])
+
+		# 원본은 전부 숨기고, 배치한 복제본만 렌더한다
+		for o in bpy.context.scene.objects:
+			if o.type == 'MESH':
+				o.hide_render = True
+
+		for b in blends[1:]:
+			for m in sorted(needed):
+				if source.get(m) == b and m not in bpy.data.objects:
+					_append_object(b, m)
+
+		placed = []
+		missing = set()
+
+		for piece in bp['pieces']:
+			src = bpy.data.objects.get(piece['mesh'])
+
+			if src is None:
+				missing.add(piece['mesh'])
+
+				continue
+
+			copy = src.copy()
+			copy.data = src.data
+
+			bpy.context.collection.objects.link(copy)
+
+			copy.hide_render = False
+			copy.location = Vector(piece['at'])
+			copy.rotation_euler = (0.0, 0.0, math.radians(piece.get('yaw', 0.0)))
+
+			placed.append(copy)
+
+		if missing:
+			print("  [!] %s: 못 찾은 메쉬 %s" % (bp['id'], ", ".join(sorted(missing))))
+
+		if not placed:
+			continue
+
+		bpy.context.view_layer.update()
+		frame(placed, azimuth=34.0, elevation=26.0, pad=1.14)
+
+		render('blueprint_' + bp['id'])
+
+
 def main():
 	print("프리뷰 렌더 → %s" % OUT_DIR)
 
@@ -358,6 +448,7 @@ def main():
 	preview_props()
 	preview_nature()
 	preview_pose()
+	preview_blueprint()
 
 	print("\n완료")
 
