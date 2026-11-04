@@ -31,6 +31,13 @@ void Game::EnterRuin(unsigned int seed)
 
 	m_World.GenerateRuin(seed);
 
+	EventLog::Clear();
+	m_History.clear();
+
+	m_WasVigilante      = m_Hidden.VigilanteActive();
+	m_WasChoirKilling   = m_Hidden.ChoirKilling();
+	m_WasMonstersRising = m_Hidden.MonstersRising();
+
 	// Scene::Clear 가 액터를 전부 지우므로 붙들고 있던 포인터도 함께 버린다.
 	m_Scene.Clear();
 

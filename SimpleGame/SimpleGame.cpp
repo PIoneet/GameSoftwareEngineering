@@ -92,7 +92,7 @@ void KeyDown(unsigned char key, int x, int y)
 		printf("\n-- 프로파일러: %s --\n", Prof::Enabled() ? "켜짐" : "꺼짐");
 	}
 
-	Input::OnKeyDown(key);
+	Input::OnKeyDown(key, glutGetModifiers());
 }
 
 void KeyUp(unsigned char key, int x, int y)

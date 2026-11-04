@@ -136,6 +136,42 @@
 	}
 
 	.filters button.on { background: var(--accent); border-color: var(--accent); color: #1a1a1a; font-weight: 600; }
+
+	/* 사건 타임라인 — 최근 것이 위로 */
+	.ev { display: grid; grid-template-columns: 54px 62px 1fr auto auto; gap: 14px;
+	      padding: 6px 8px; border-bottom: 1px solid #23262e; align-items: center;
+	      white-space: nowrap; }
+	.ev:first-child { background: #22262f; }
+	.ev .t { color: var(--dim); font-variant-numeric: tabular-nums; }
+	.ev .what b { color: var(--text); font-weight: 600; }
+	.ev .what { color: var(--dim); }
+	.ev .where { color: var(--dim); font-size: 11px; }
+	.ev .delta { font-size: 11px; font-variant-numeric: tabular-nums; color: var(--dim); }
+	.ev .what { overflow: hidden; text-overflow: ellipsis; }
+
+	.k-kill       { color: #e8a070; }
+	.k-playerKill { color: #8fc79c; }
+	.k-murder     { color: #e05a52; font-weight: 700; }
+	.k-playerDown { color: #f08a84; }
+	.k-threshold  { color: var(--accent); font-weight: 600; }
+
+	.empty { color: var(--dim); padding: 10px 8px; }
+
+	.charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; }
+	.chart { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; }
+	.chart h3 { margin: 0 0 6px; font-size: 11px; font-weight: 500; color: var(--dim); }
+	.chart svg { width: 100%; height: 56px; display: block; }
+
+	/* 분위기 — 공포도를 말로 바꾼다. 숫자는 옆 칸에 있다 */
+	.m0 { color: #8fc79c; }
+	.m1 { color: #c9cf9a; }
+	.m2 { color: #e0c088; }
+	.m3 { color: #e8a070; font-weight: 600; }
+	.m4 { color: #f08a84; font-weight: 700; }
+
+	.gauge { display: inline-block; width: 40px; height: 6px; background: #2b3038;
+	         border-radius: 3px; vertical-align: middle; margin-left: 6px; }
+	.gauge > i { display: block; height: 100%; border-radius: 3px; }
 </style>
 </head>
 <body>
@@ -152,12 +188,26 @@
 </section>
 
 <section>
-	<h2>지역별 상태</h2>
+	<h2>추이 · 최근 2분</h2>
+	<div class="charts" id="charts"></div>
+</section>
+
+<section>
+	<h2>사건</h2>
+	<div id="events"></div>
+</section>
+
+<section>
+	<h2>마을별 분위기</h2>
 	<table>
 		<thead>
 			<tr>
 				<th>지역</th>
-				<th class="num">NPC</th>
+				<th>성격</th>
+				<th>분위기</th>
+				<th class="num">공포도</th>
+				<th class="num">아는 소문</th>
+				<th class="num">주민</th>
 				<th class="num">생존</th>
 				<th class="num">몹</th>
 				<th class="num">교전 중</th>
@@ -207,6 +257,38 @@ function bar(v) {
 	return `<span class="bar"><i style="width:${pct}%"></i></span>`;
 }
 
+const EV_KO = { kill: "살해", playerKill: "처치", murder: "살인", playerDown: "쓰러짐", threshold: "변화" };
+
+// 꺾은선 하나. 축도 눈금도 없다 — 모양만 보면 되는 자리다.
+function spark(series, color, lo, hi) {
+	if (series.length < 2) return "";
+
+	const W = 260, H = 56, pad = 3;
+	const span = (hi - lo) || 1;
+
+	const pts = series.map((v, i) => {
+		const x = pad + (i / (series.length - 1)) * (W - pad * 2);
+		const y = H - pad - ((v - lo) / span) * (H - pad * 2);
+		return `${x.toFixed(1)},${y.toFixed(1)}`;
+	}).join(" ");
+
+	return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
+		<polyline points="${pts}" fill="none" stroke="${color}" stroke-width="1.6"/>
+	</svg>`;
+}
+
+function chart(title, series, color, lo, hi) {
+	const now = series.length ? series[series.length - 1] : 0;
+	const was = series.length ? series[0] : 0;
+	const d   = now - was;
+	const arrow = d > 0 ? `▲ ${d}` : (d < 0 ? `▼ ${-d}` : "—");
+
+	return `<div class="chart">
+		<h3>${title} · 지금 <b style="color:${color}">${now}</b> <span style="opacity:.7">(${arrow})</span></h3>
+		${spark(series, color, lo, hi)}
+	</div>`;
+}
+
 function card(k, v, n) {
 	return `<div class="card"><div class="k">${k}</div><div class="v">${v}</div><div class="n">${n || ""}</div></div>`;
 }
@@ -229,26 +311,77 @@ function render(d) {
 		card("몬스터", `${d.counts.monsterAlive} / ${d.counts.monster}`, mkTxt),
 		card("야생 짐승", d.counts.beast, ""),
 		card("배치물", d.counts.prop.toLocaleString(), "나무·건물 등"),
-		card("플레이어", `${d.player.hp} / ${d.player.maxHp}`,
+		card("플레이어" + (d.player.outlaw ? " ⚔" : ""), `${d.player.hp} / ${d.player.maxHp}`,
+		     (d.player.outlaw ? "무법자 — 마을이 적대 중 · " : "") +
 		     `Lv.${d.player.level} · 처치 ${d.player.kills} · (${d.player.x}, ${d.player.y})`),
 		card("공포도", d.hidden.fear + (d.hidden.vigilante ? " ⚠" : ""),
-		     d.hidden.vigilante ? "자경단 결성" : "HV_FEAR"),
+		     (d.hidden.vigilante ? "자경단 결성 · " : "") +
+		     `다섯 마을 평균 (최고 ${d.hidden.fearMax})`),
 		card("교단 세력", d.hidden.choir + (d.hidden.choirKilling ? " ⚠" : ""),
 		     d.hidden.choirKilling ? "마을 내 암살" : "HV_CHOIR"),
 		card("뒤척임", d.hidden.stir + (d.hidden.monstersRising ? " ⚠" : ""),
 		     d.hidden.monstersRising ? "몬스터 증가" : "HV_STIR"),
 	].join("");
 
-	document.getElementById("districts").innerHTML = d.districts.map(x => `
-		<tr>
+	// ── 추이 ──
+	const H = d.history || [];
+
+	document.getElementById("charts").innerHTML = H.length < 2
+		? `<div class="empty">아직 표본이 모자랍니다. 잠시 뒤 그려집니다.</div>`
+		: [
+			chart("공포도",     H.map(h => h.fear),    "#c87a4a", 0, 100),
+			chart("교단 세력",  H.map(h => h.choir),   "#9d7ac8", 0, 100),
+			chart("뒤척임",     H.map(h => h.stir),    "#4a9ec8", 0, 100),
+			chart("NPC 생존",   H.map(h => h.npc),     "#5c8f6a", 0, Math.max(...H.map(h => h.npc)) + 2),
+			chart("몬스터",     H.map(h => h.monster), "#828a99", 0, Math.max(...H.map(h => h.monster)) + 2),
+		  ].join("");
+
+	// ── 사건 ──
+	const E = d.events || [];
+
+	document.getElementById("events").innerHTML = E.length === 0
+		? `<div class="empty">아직 아무 일도 일어나지 않았습니다.</div>`
+		: E.map(e => {
+			const what = e.kind === "threshold"
+				? `<b>${e.actor}</b>가 임계를 넘어 — <b>${e.target}</b>`
+				: (e.kind === "playerDown"
+					? `<b>${e.actor}</b>에게 <b>${e.target}</b>가 쓰러짐`
+					: `<b>${e.actor}</b> → <b>${e.target}</b>`);
+
+			return `<div class="ev">
+				<span class="t">${e.t.toFixed(0)}초</span>
+				<span class="k-${e.kind}">${EV_KO[e.kind] || e.kind}</span>
+				<span class="what">${what}</span>
+				<span class="where">${e.district} (${e.x}, ${e.y})</span>
+				<span class="delta">공포 ${e.fear} · 교단 ${e.choir} · 뒤척 ${e.stir}</span>
+			</div>`;
+		  }).join("");
+
+	document.getElementById("districts").innerHTML = d.districts.map(x => {
+		const isVillage = x.fear !== undefined;
+		const f = isVillage ? x.fear : 0;
+
+		// 공포도를 말로 바꾼다. 숫자만으로는 "60이 큰 건가" 를 알 수 없다.
+		const tier = f >= 80 ? 4 : f >= 60 ? 3 : f >= 45 ? 2 : f >= 25 ? 1 : 0;
+		const mood = ["평온", "어수선", "불안", "공포 · 자경단", "공황"][tier];
+		const hue  = ["#8fc79c", "#c9cf9a", "#e0c088", "#e8a070", "#f08a84"][tier];
+
+		return `<tr>
 			<td>${x.name}</td>
+			<td class="tag">${isVillage ? x.style : "—"}</td>
+			<td class="${isVillage ? "m" + tier : "tag"}">${isVillage ? mood : "—"}</td>
+			<td class="num">${isVillage
+				? f + `<span class="gauge"><i style="width:${f}%;background:${hue}"></i></span>`
+				: "—"}</td>
+			<td class="num tag">${isVillage ? x.known : "—"}</td>
 			<td class="num">${x.npc}</td>
 			<td class="num ${x.alive < x.npc ? "warn" : ""}">${x.alive}</td>
 			<td class="num">${x.monster}</td>
 			<td class="num ${x.hostile > 0 ? "warn" : ""}">${x.hostile}</td>
 			<td class="num">${x.avgFear.toFixed(2)}</td>
 			<td class="num">${x.avgAggression.toFixed(2)}</td>
-		</tr>`).join("");
+		</tr>`;
+	}).join("");
 
 	// 필터 — 세력별로 추려 본다
 	const factions = ["all", ...new Set(d.npcs.map(n => n.faction))];

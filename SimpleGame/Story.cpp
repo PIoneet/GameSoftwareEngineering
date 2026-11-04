@@ -51,3 +51,91 @@ bool FactionHostile(int a, int b)
 
 	return false;
 }
+
+
+// ─────────────────────────────────────────────────────────────────────────
+//  사건 기록
+// ─────────────────────────────────────────────────────────────────────────
+
+namespace
+{
+	// 고리 버퍼. 최근 것만 남으면 된다 — 모니터는 타임라인 한 화면만 본다.
+	const int  EVENT_CAP = 64;
+
+	WorldEvent   s_Events[EVENT_CAP];
+	int          s_Head   = 0;    // 다음에 쓸 자리
+	int          s_Count  = 0;
+	unsigned int s_NextId = 1;    // 0 은 "아직 아무것도 모름" 으로 비워 둔다
+
+	void CopyName(wchar_t* dst, size_t cap, const wchar_t* src)
+	{
+		if (src == 0)
+		{
+			dst[0] = L'\0';
+			return;
+		}
+
+		size_t i = 0;
+
+		for (; i < cap - 1 && src[i] != L'\0'; ++i)
+			dst[i] = src[i];
+
+		dst[i] = L'\0';
+	}
+}
+
+void EventLog::Clear()
+{
+	s_Head   = 0;
+	s_Count  = 0;
+	s_NextId = 1;
+}
+
+unsigned int EventLog::LastId()
+{
+	return s_NextId - 1;
+}
+
+void EventLog::Push(float t, int kind, int weight, const wchar_t* actor, const wchar_t* target,
+                    float x, float y, const HiddenState& h)
+{
+	WorldEvent& e = s_Events[s_Head];
+
+	e.id     = s_NextId++;
+	e.t      = t;
+	e.kind   = kind;
+	e.weight = weight;
+
+	CopyName(e.actor,  sizeof(e.actor)  / sizeof(wchar_t), actor);
+	CopyName(e.target, sizeof(e.target) / sizeof(wchar_t), target);
+
+	e.x = x;
+	e.y = y;
+
+	// 사건과 결과를 한 줄에 묶어 둔다. 공포도는 마을마다 다르니 평균을 적는다.
+	e.fear  = h.FearAvg();
+	e.choir = h.choir;
+	e.stir  = h.stir;
+
+	s_Head = (s_Head + 1) % EVENT_CAP;
+
+	if (s_Count < EVENT_CAP)
+		++s_Count;
+}
+
+int EventLog::Count()
+{
+	return s_Count;
+}
+
+const WorldEvent& EventLog::At(int i)
+{
+	if (i < 0)        i = 0;
+	if (i >= s_Count) i = s_Count - 1;
+	if (i < 0)        i = 0;
+
+	// 0 이 가장 최근이 되게 거꾸로 센다.
+	int idx = (s_Head - 1 - i + EVENT_CAP * 2) % EVENT_CAP;
+
+	return s_Events[idx];
+}

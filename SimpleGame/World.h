@@ -67,28 +67,59 @@ const int GRID_CELL = 4;
 const int GRID_W    = MAP_W / GRID_CELL;
 const int GRID_H    = MAP_H / GRID_CELL;
 
-// 주요 지점 — 레벨 디자인 상수. Game 에서도 참조한다.
-const float VILLAGE_CX = 40.0f;   // 마을 광장
-const float VILLAGE_CY = 40.0f;
-const float SPAWN_X    = 40.0f;   // 북문 — 플레이어는 숲에서 마을로 걸어 들어온다
-const float SPAWN_Y    = 24.0f;
-const float SHORE_X    = 62.0f;   // 호숫가 — 길이 끝나는 곳
-const float SHORE_Y    = 66.0f;
-const float SIGIL_X    = 62.8f;   // 비석
-const float SIGIL_Y    = 66.8f;
+// ── 마을 (STORY.md §2-3) ──
+//
+// 정오각형으로 놓는다. 외접반경 78 이면 이웃 마을 사이가 92 타일이고,
+// PLAYER_SPEED(4.6 타일/초)로 걸어서 20 초쯤 걸린다 — 이 숫자가 배치의 근거다.
+// 가운데는 호수라 다섯 마을이 물을 둘러싸고 앉은 모양이 된다.
+const int VILLAGE_COUNT = 5;
 
-// ── 외곽 거점 ──
-// 마을 바깥의 세력별 근거지. Game 이 여기에 맞는 원형의 NPC 를 세운다.
-const float CAMP_BANDIT_X  = 150.0f;   // 까마귀발 산적단 야영지
-const float CAMP_BANDIT_Y  = 148.0f;
-const float SHRINE_CHOIR_X =  58.0f;   // 성가대 은신처 — 숲 속 폐사당
-const float SHRINE_CHOIR_Y = 150.0f;
-const float CAMP_SILENCE_X = 152.0f;   // 침묵의 수도회 순찰 야영지
-const float CAMP_SILENCE_Y =  54.0f;
-const float FARM_OUT_X     =  34.0f;   // 외딴 농가
-const float FARM_OUT_Y     = 128.0f;
-const float MARSH_X        = 186.0f;   // 늪 초입 — 약초꾼의 오두막
-const float MARSH_Y        = 184.0f;
+enum VillageStyle
+{
+	VS_FARM,     // 농촌   — 농부와 주민이 많다
+	VS_MINE,     // 광산촌 — 대장장이와 거친 사람들
+	VS_SHORE,    // 어촌   — 호숫가
+	VS_SHRINE,   // 성지   — 성직자와 신도
+	VS_FORT      // 요새   — 침묵의 수도회가 주둔한다
+};
+
+struct VillageDef
+{
+	const wchar_t* name;
+	float x, y;
+	int   style;
+};
+
+extern const VillageDef VILLAGES[VILLAGE_COUNT];
+
+// 마을이 차지하는 반경. 이 안에는 숲도 몬스터도 들이지 않는다.
+const float VILLAGE_RADIUS = 17.0f;
+
+// 길 위의 산적 야영지 3곳 — 마을과 마을 사이를 먹고 산다.
+const int BANDIT_CAMP_COUNT = 3;
+
+struct BanditCamp
+{
+	float x, y;
+};
+
+extern const BanditCamp BANDIT_CAMPS[BANDIT_CAMP_COUNT];
+
+// 중앙 호수
+const float LAKE_X = 112.0f;
+const float LAKE_Y = 112.0f;
+
+// 허브 마을 — 퀘스트가 걸려 있어 이름으로도 부를 수 있게 둔다.
+const float VILLAGE_CX = 112.0f;
+const float VILLAGE_CY = 34.0f;
+const float SPAWN_X    = 112.0f;
+const float SPAWN_Y    = 24.0f;
+
+// 호숫가 — 비석이 선 자리 (서장 퀘스트의 목적지)
+const float SHORE_X = 112.0f;
+const float SHORE_Y = 146.0f;
+const float SIGIL_X = 112.8f;
+const float SIGIL_Y = 146.8f;
 
 // 한 방의 범위 (양 끝 포함)
 struct Room
@@ -125,8 +156,10 @@ public:
 private:
 	void CarvePath(float ax, float ay, float bx, float by, float radius);
 	void ForceSand(float cx, float cy, float radius);
-	void PlaceVillage();
-	void PlaceFarm();
+	// 마을 하나. 성격(VillageStyle)이 랜드마크를 정한다.
+	void PlaceVillageAt(float cx, float cy, int style);
+
+	// 길목의 산적 야영지
 	void PlaceOutposts();
 
 	// 거점 주변을 비운다 — 숲이 야영지 위에 자라지 않게.

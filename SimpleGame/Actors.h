@@ -79,12 +79,16 @@ public:
 	void Update(float dt, const UpdateContext& ctx);
 	void Render(const RenderContext& ctx) const;
 
-	// 몬스터가 부른다. 체력이 0 이 되면 입구에서 다시 선다.
-	void Hurt(int amount, const UpdateContext& ctx);
+	// 몬스터와 적대 NPC 가 부른다. 체력이 0 이 되면 입구에서 다시 선다.
+	void Hurt(int amount, const UpdateContext& ctx, const wchar_t* attacker);
 
 	float HurtFlash() const { return m_HurtFlash; }
 
 	bool combatEnabled = false;   // 폐허에서만 공격이 열린다
+
+	// 적대하지 않는 자를 벤 순간 참이 된다.
+	// 마을이 플레이어를 적으로 보기 시작한다 — 자경단이 쫓고 주민은 달아난다.
+	bool outlaw = false;
 	bool frozen        = false;   // 대화창이 떠 있으면 멈춘다
 
 	// 죽어서 입구로 돌아갔음을 알리는 일회성 신호.
@@ -117,6 +121,7 @@ public:
 	int  Kind() const { return ACTOR_NPC; }
 	void Update(float dt, const UpdateContext& ctx);
 	void Render(const RenderContext& ctx) const;
+	void ForgetActor(const Actor* gone);
 
 	const wchar_t* Name()        const { return m_Name; }
 	int            DialogueSet() const { return m_DialogueSet; }
@@ -128,8 +133,11 @@ public:
 	void SetupFrom(int archetype, unsigned int seed);
 
 	// 피해를 입힌다. 이 일격으로 죽었으면 true.
-	// 죽으면 여기서 사망의 파급(§14-5)까지 처리한다 — 공포도가 오른다.
-	bool TakeHit(int amount, float fromX, float fromY, const UpdateContext& ctx);
+	//
+	// 죽으면 여기서 사망의 파급(§14-5)까지 처리한다 — 공포도가 오르고 사건이 기록된다.
+	// 누가 죽였는지 남겨야 모니터에서 "인원이 하나 줄었다" 이상을 볼 수 있다.
+	bool TakeHit(int amount, float fromX, float fromY, const UpdateContext& ctx,
+	             const wchar_t* attacker, int eventKind);
 
 	bool IsDying() const { return m_DeathTimer > 0.0f; }
 
@@ -155,6 +163,20 @@ public:
 
 	int tier = TIER_T3;       // §2-5 보호 등급
 
+	// 어느 마을 사람인가. -1 이면 돌아갈 마을이 없다 (산적).
+	// 소문이 마을에 닿았는지는 "그 소문을 아는 사람이 지금 어느 마을에 있는가" 로 정해진다.
+	int homeVillage = -1;
+
+	// ── 소문 (§14-6) ──
+	// 사람이 들고 다니는 것이지 공중에 퍼지는 것이 아니다. 들을 수 있는 건 세 개까지 —
+	// 더 담으면 "누가 무엇을 아는가" 가 흐려져서 전파 경로가 안 보인다.
+	static const int RUMOR_CAP = 3;
+
+	unsigned int rumor[RUMOR_CAP] = { 0, 0, 0 };
+
+	bool KnowsRumor(unsigned int id) const;
+	void LearnRumor(unsigned int id);
+
 private:
 	// §14-7 공격 발생 확률. 성인(motive 0)은 항상 0 이 나온다.
 	float AttackChance(const UpdateContext& ctx, bool targetAlone, int guards) const;
@@ -171,9 +193,17 @@ private:
 	int   m_Look;
 	float m_Wander;
 
-	float m_HomeX   = 0.0f, m_HomeY   = 0.0f;
+	float m_HomeX   = 0.0f, m_HomeY   = 0.0f;   // 지금 머무는 자리 (습격 중엔 옮겨진다)
+	float m_CampX   = 0.0f, m_CampY   = 0.0f;   // 원래 자리
 	float m_TargetX = 0.0f, m_TargetY = 0.0f;
 	float m_WaitTimer = 0.0f;
+
+	// 산적만 쓴다. 야영지와 마을 쪽을 오간다.
+	float m_RaidTimer = 0.0f;
+	bool  m_Raiding   = false;
+
+	// 상인만 쓴다. 마을 사이를 오가며 소문을 나른다.
+	float m_TravelTimer = 0.0f;
 
 	// ── §14 자율 행동 ──
 	int    m_Archetype = AT_VILLAGER;
@@ -188,7 +218,10 @@ private:
 	int   m_Hp     = 10;
 	int   m_MaxHp  = 10;
 
-	Actor* m_Threat = 0;      // 소유하지 않는다. Reap 이 지우면 다음 판단에서 떨어진다.
+	// 소유하지 않는다. 상대가 사라지면 Scene::Reap 이 ForgetActor 로 알려 주고,
+	// 그때 여기서 내려놓는다. "죽었으면 다음 판단에서 알아서 떨어진다" 고 믿으면
+	// 해제된 메모리를 읽게 된다 — 실제로 그렇게 터졌다.
+	Actor* m_Threat = 0;
 
 	float m_ThinkTimer  = 0.0f;   // 다음 표적 재탐색까지
 	float m_StateTimer  = 0.0f;   // 현재 상태를 유지한 시간

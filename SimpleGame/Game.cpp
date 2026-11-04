@@ -21,7 +21,11 @@ static const float TALK_RANGE   = 2.0f;
 static const float PICKUP_RANGE = 0.9f;
 
 static const int MOTE_COUNT = 96;
-static const int NPC_COUNT  = 36;
+// 마을 하나당 주민 수. 다섯 마을이 같은 규모로 선다.
+static const int VILLAGE_NPC = 20;
+
+// 들판에 깔아 둘 몬스터 기본 마릿수. 사냥당하면 다른 곳에서 다시 찬다.
+static const int MONSTER_BASE = 100;
 static const int BEAST_COUNT = 16;
 
 
@@ -393,14 +397,98 @@ void Game::SpawnPropsFromWorld()
 	}
 }
 
-void Game::SpawnVillagers()
+namespace
 {
-	// 원형(STORY.md §2-5-1)이 성향·소속·무장·체력을 정하고, 여기서는
-	// "누가 어디에 서 있는가" 만 적는다.
+	// 이름 풀. 마을마다 겹치지 않게 앞에서부터 떼어 쓴다.
+	// 모니터에서 서로 구별되어야 해서 생성하지 않고 손으로 적었다.
+	static const wchar_t* NAME_POOL[] =
+	{
+		L"가렌",   L"노르",   L"다인",   L"레프",   L"마들",   L"바르트", L"사른",   L"아른",
+		L"에이른", L"오릭",   L"유나",   L"이젤",   L"카를",   L"케른",   L"타르",   L"파른",
+		L"하윈",   L"헬가",   L"로사",   L"미카",   L"브렌",   L"셀린",   L"에다",   L"요른",
+		L"잔",     L"카야",   L"테오드", L"펠릭",   L"하스",   L"리케",   L"모르간", L"니브",
+		L"올라",   L"페트라", L"군나르", L"잉가",   L"스베인", L"토르드", L"비르타", L"욘",
+		L"아스타", L"에길",   L"프레야", L"할도르", L"이바르", L"요하나", L"크누트", L"리브",
+		L"마그누", L"노라",   L"오드",   L"페르",   L"라그나", L"시그리", L"툴라",   L"울프",
+		L"베가",   L"윌라",   L"이본",   L"자비네", L"코린",   L"달라",   L"에른스", L"피아",
+		L"게르다", L"힐데",   L"이름가", L"요나스", L"카린",   L"레나",   L"마렌",   L"닐스",
+		L"오토",   L"파울",   L"퀸",     L"로베",   L"솔베",   L"트린",   L"우도",   L"비다",
+		L"발터",   L"야라",   L"젤다",   L"아른힐", L"보딜",   L"치타",   L"도르테", L"에이라",
+		L"핀",     L"그로",   L"헨릭",   L"이다",   L"야코브", L"키라",   L"라세",   L"메테",
+		L"니나",   L"오스카", L"피아메", L"라스무", L"시네",   L"토베",
+	};
+
+	static const int NAME_POOL_SIZE = (int)(sizeof(NAME_POOL) / sizeof(NAME_POOL[0]));
+
+	// 마을 성격별 원형 구성. 각 줄의 합이 VILLAGE_NPC 여야 한다.
+	//
+	// 구성비가 곧 마을의 분위기다 — 성소 베일에 신도가 넷이고 애쉬게이트에
+	// 병사가 여섯인 것이, 그 마을이 어떤 곳인지 말해 주는 유일한 수단이다.
+	struct VillageMix
+	{
+		int archetype;
+		int count;
+	};
+
+	static const VillageMix MIX_MINE[] =
+	{ {AT_VILLAGER,5},{AT_FARMER,1},{AT_MERCHANT,2},{AT_SMITH,5},
+	  {AT_CLERIC,1},{AT_VIGILANTE,4},{AT_HERBWIFE,1},{AT_CULTIST,1} };
+
+	static const VillageMix MIX_SHORE[] =
+	{ {AT_VILLAGER,7},{AT_FARMER,4},{AT_MERCHANT,4},{AT_SMITH,1},
+	  {AT_CLERIC,1},{AT_VIGILANTE,2},{AT_HERBWIFE,1} };
+
+	static const VillageMix MIX_SHRINE[] =
+	{ {AT_VILLAGER,4},{AT_FARMER,2},{AT_MERCHANT,1},{AT_CLERIC,6},
+	  {AT_SAINT,2},{AT_CULTIST,4},{AT_HERBWIFE,1} };
+
+	static const VillageMix MIX_FORT[] =
+	{ {AT_VILLAGER,4},{AT_FARMER,2},{AT_MERCHANT,2},{AT_SMITH,2},
+	  {AT_VIGILANTE,3},{AT_SOLDIER,6},{AT_CLERIC,1} };
+
+	// 원형별 대사 세트. 생성된 NPC 는 원형에 맞는 말을 한다.
+	int DialogueForArchetype(int at)
+	{
+		switch (at)
+		{
+		case AT_MERCHANT:  return 21;
+		case AT_FARMER:    return 22;
+		case AT_CLERIC:    return 23;
+		case AT_SAINT:     return 24;
+		case AT_VIGILANTE: return 25;
+		case AT_BANDIT:    return 26;
+		case AT_SOLDIER:   return 27;
+		case AT_CULTIST:   return 28;
+		case AT_HERBWIFE:  return 29;
+		case AT_SMITH:     return 31;
+
+		default:           return 32;
+		}
+	}
+
+	const VillageMix* MixFor(int style, int& outCount)
+	{
+		switch (style)
+		{
+		case VS_MINE:   outCount = (int)(sizeof(MIX_MINE)   / sizeof(MIX_MINE[0]));   return MIX_MINE;
+		case VS_SHORE:  outCount = (int)(sizeof(MIX_SHORE)  / sizeof(MIX_SHORE[0]));  return MIX_SHORE;
+		case VS_SHRINE: outCount = (int)(sizeof(MIX_SHRINE) / sizeof(MIX_SHRINE[0])); return MIX_SHRINE;
+
+		default:        outCount = (int)(sizeof(MIX_FORT)   / sizeof(MIX_FORT[0]));   return MIX_FORT;
+		}
+	}
+}
+
+// 허브 마을의 20명.
+//
+// 서장 퀘스트가 이 이름들에 걸려 있어(증언 셋, 게시판 의뢰) 생성하지 않고
+// 손으로 적은 것을 그대로 쓴다. 나머지 네 마을은 구성비로 만든다.
+void Game::SpawnHubVillagers()
+{
 	struct NpcDef
 	{
 		const wchar_t* name;
-		float x, y;
+		float ox, oy;      // 마을 중심 기준 오프셋
 		int   set;
 		int   witness;
 		int   look;
@@ -408,67 +496,35 @@ void Game::SpawnVillagers()
 		int   tier;
 	};
 
-	static const NpcDef defs[NPC_COUNT] =
+	static const NpcDef defs[VILLAGE_NPC] =
 	{
-		// ── 마을 안 ──
-		{ L"미렌",   36.8f, 44.0f,  0,  -1,  0, AT_MERCHANT,  TIER_T2 },   // 게시판 — 의뢰인
-		{ L"호드",   30.0f, 57.0f,  4,   0,  1, AT_FARMER,    TIER_T3 },   // 밭
-		{ L"펠",     49.2f, 48.0f,  5,   1,  2, AT_VILLAGER,  TIER_T3 },   // 자기 집 앞
-		{ L"타마",   35.5f, 37.4f,  6,   2,  3, AT_MERCHANT,  TIER_T3 },   // 여관 앞
-		{ L"고렌",   46.0f, 35.6f,  7,  -1,  4, AT_SMITH,     TIER_T3 },   // 대장간
-		{ L"닙",     41.5f, 45.6f,  8,  -1,  5, AT_VILLAGER,  TIER_T3 },   // 광장
-		{ L"보스크", 42.6f, 41.0f,  9,  -1,  6, AT_VILLAGER,  TIER_T3 },   // 모닥불 옆
-		{ L"에드라", 36.5f, 30.2f, 14,  -1,  7, AT_CLERIC,    TIER_T3 },   // 예배당
-		{ L"마르타", 31.0f, 36.8f, 15,  -1,  8, AT_CLERIC,    TIER_T2 },   // 원로 신관 — 레드 헤링
-		{ L"콜름",   40.0f, 28.5f, 16,  -1,  9, AT_VIGILANTE, TIER_T3 },   // 북문
-		{ L"위나",   30.2f, 42.2f, 17,  -1, 10, AT_VILLAGER,  TIER_T3 },   // 서쪽 골목
-		{ L"도른",   50.0f, 42.2f, 18,  -1, 11, AT_VILLAGER,  TIER_T3 },   // 동쪽 골목
-		{ L"셀비",   43.2f, 46.6f, 19,  -1, 12, AT_VILLAGER,  TIER_T3 },   // 광장
-		{ L"하르윈", 41.6f, 52.6f, 20,  -1, 13, AT_FARMER,    TIER_T3 },   // 남쪽
-
-		{ L"하델",   37.6f, 42.4f, 30,  -1,  1, AT_MERCHANT,  TIER_T2 },   // 길드 서기
-		{ L"고드윈", 46.8f, 34.4f, 31,  -1,  4, AT_SMITH,     TIER_T2 },   // 원로 대장장이
-		{ L"렌",     42.0f, 44.2f, 24,  -1,  7, AT_SAINT,     TIER_T3 },   // 광장 — 아무도 해치지 않는 자
-		{ L"야나",   38.8f, 38.2f, 21,  -1,  3, AT_MERCHANT,  TIER_T3 },   // 잡화상
-		{ L"테린",   39.0f, 29.6f, 25,  -1,  9, AT_VIGILANTE, TIER_T3 },   // 북문 자경단
-		{ L"브리트", 33.0f, 55.2f, 22,  -1,  1, AT_FARMER,    TIER_T3 },   // 밭
-		{ L"오넬",   35.4f, 31.6f, 23,  -1,  6, AT_CLERIC,    TIER_T3 },   // 예배당
-		{ L"소피",   44.6f, 50.8f, 32,  -1, 12, AT_VILLAGER,  TIER_T3 },   // 남쪽 골목
-		{ L"케른",   48.8f, 39.0f, 32,  -1,  2, AT_VILLAGER,  TIER_T3 },   // 동쪽
-		{ L"이바",   33.4f, 48.6f, 32,  -1, 10, AT_VILLAGER,  TIER_T3 },   // 서쪽
-
-		// ── 까마귀발 산적단 야영지 ──
-		{ L"갈퀴",       CAMP_BANDIT_X - 2.2f, CAMP_BANDIT_Y + 1.6f, 26, -1,  2, AT_BANDIT, TIER_T3 },
-		{ L"톱니",       CAMP_BANDIT_X + 2.6f, CAMP_BANDIT_Y - 0.9f, 26, -1,  5, AT_BANDIT, TIER_T3 },
-		{ L"녹슨 핀",    CAMP_BANDIT_X - 3.8f, CAMP_BANDIT_Y - 2.4f, 26, -1, 11, AT_BANDIT, TIER_T3 },
-		{ L"두꺼비",     CAMP_BANDIT_X + 4.0f, CAMP_BANDIT_Y + 2.8f, 26, -1,  6, AT_BANDIT, TIER_T3 },
-		{ L"외눈 바르크", CAMP_BANDIT_X + 0.4f, CAMP_BANDIT_Y + 4.2f, 26, -1,  9, AT_BANDIT, TIER_T3 },
-
-		// ── 침묵의 수도회 순찰 야영지 ──
-		{ L"수도회 병사", CAMP_SILENCE_X - 2.4f, CAMP_SILENCE_Y + 1.4f, 27, -1,  8, AT_SOLDIER, TIER_T3 },
-		{ L"수도회 병사", CAMP_SILENCE_X + 2.8f, CAMP_SILENCE_Y + 0.6f, 27, -1,  8, AT_SOLDIER, TIER_T3 },
-		{ L"수도회 병사", CAMP_SILENCE_X - 0.6f, CAMP_SILENCE_Y - 3.0f, 27, -1,  9, AT_SOLDIER, TIER_T3 },
-
-		// ── 성가대 은신처 ──
-		{ L"흰 두건의 사내", SHRINE_CHOIR_X - 2.6f, SHRINE_CHOIR_Y + 4.0f, 28, -1,  7, AT_CULTIST, TIER_T3 },
-		{ L"흰 두건의 여자", SHRINE_CHOIR_X + 2.8f, SHRINE_CHOIR_Y + 4.4f, 28, -1, 13, AT_CULTIST, TIER_T3 },
-
-		// ── 외곽 ──
-		{ L"오르가",     FARM_OUT_X + 2.6f, FARM_OUT_Y + 3.0f, 22, -1, 10, AT_FARMER,   TIER_T3 },
-		{ L"늪 약초꾼",  MARSH_X   - 2.8f, MARSH_Y   + 2.4f, 29, -1, 13, AT_HERBWIFE, TIER_T2 },
+		{ L"미렌",   -3.2f,  4.0f,  0,  -1,  0, AT_MERCHANT,  TIER_T2 },   // 게시판 — 의뢰인
+		{ L"호드",  -10.0f, 11.0f,  4,   0,  1, AT_FARMER,    TIER_T3 },   // 밭
+		{ L"펠",      9.2f,  8.0f,  5,   1,  2, AT_VILLAGER,  TIER_T3 },
+		{ L"타마",   -4.5f, -2.6f,  6,   2,  3, AT_MERCHANT,  TIER_T3 },   // 여관 앞
+		{ L"고렌",    6.0f, -4.4f,  7,  -1,  4, AT_SMITH,     TIER_T3 },
+		{ L"닙",      1.5f,  5.6f,  8,  -1,  5, AT_VILLAGER,  TIER_T3 },
+		{ L"보스크",  2.6f,  1.0f,  9,  -1,  6, AT_VILLAGER,  TIER_T3 },
+		{ L"에드라", -3.5f, -9.8f, 14,  -1,  7, AT_CLERIC,    TIER_T3 },
+		{ L"마르타", -9.0f, -3.2f, 15,  -1,  8, AT_CLERIC,    TIER_T2 },   // 원로 신관
+		{ L"콜름",    0.0f,-11.5f, 16,  -1,  9, AT_VIGILANTE, TIER_T3 },   // 북문
+		{ L"위나",													  -9.8f,  2.2f, 17, -1, 10, AT_VILLAGER, TIER_T3 },
+		{ L"도른",   10.0f,  2.2f, 18,  -1, 11, AT_VILLAGER,  TIER_T3 },
+		{ L"셀비",    3.2f,  6.6f, 19,  -1, 12, AT_VILLAGER,  TIER_T3 },
+		{ L"하르윈",  1.6f, 12.6f, 20,  -1, 13, AT_FARMER,    TIER_T3 },
+		{ L"하델",   -2.4f,  2.4f, 30,  -1,  1, AT_MERCHANT,  TIER_T2 },   // 길드 서기
+		{ L"고드윈",  6.8f, -5.6f, 31,  -1,  4, AT_SMITH,     TIER_T2 },   // 원로 대장장이
+		{ L"렌",      2.0f,  4.2f, 24,  -1,  7, AT_SAINT,     TIER_T3 },
+		{ L"야나",   -1.2f, -1.8f, 21,  -1,  3, AT_MERCHANT,  TIER_T3 },
+		{ L"테린",   -1.0f,-10.4f, 25,  -1,  9, AT_VIGILANTE, TIER_T3 },
+		{ L"오넬",   -4.6f, -8.4f, 23,  -1,  6, AT_CLERIC,    TIER_T3 },
 	};
 
-	// 잠입 신도 (§2-6) — 마을 주민 중 1~3명이 회차마다 다르게 교단원이 된다.
-	// 정체가 드러나기 전까지는 주민과 구별되지 않는다.
-	unsigned int rng     = m_World.Kind() == LEVEL_VILLAGE ? 0xC0FFEEu : 0xBADF00Du;
-	int          covert  = 1 + (int)((rng >> 7) % 3u);
-	int          planted = 0;
-
-	for (int i = 0; i < NPC_COUNT; ++i)
+	for (int i = 0; i < VILLAGE_NPC; ++i)
 	{
-		// 배치 좌표가 건물에 물리면 주변 빈자리로 밀어낸다.
-		float px = defs[i].x;
-		float py = defs[i].y;
+		float px = VILLAGES[0].x + defs[i].ox;
+		float py = VILLAGES[0].y + defs[i].oy;
+
 		FindFreeSpot(px, py, BODY_RADIUS);
 
 		NpcActor* n = new NpcActor(defs[i].name, defs[i].set,
@@ -476,43 +532,148 @@ void Game::SpawnVillagers()
 
 		n->SetHome(px, py);
 		n->SetSeed((float)i * 1.7f);
-		n->SetupFrom(defs[i].archetype, (unsigned int)(i * 2654435761u) ^ rng);
+		n->SetupFrom(defs[i].archetype, (unsigned int)(i * 2654435761u) ^ 0xC0FFEEu);
 
-		n->tier = defs[i].tier;
-
-		// 외지 학자와 외지인만 물들지 않았다 (R3). 나머지는 축제 노래를 알고 자랐다.
-		n->isTuned = (defs[i].archetype != AT_SCHOLAR);
-
-		// 신앙심이 유난히 높은 주민이 먼저 넘어간다 — 무작위보다 이쪽이 읽힌다.
-		if (planted < covert
-		 && defs[i].archetype == AT_VILLAGER
-		 && n->Trait().faith > 0.55f)
-		{
-			n->covertCultist = true;
-			++planted;
-		}
+		n->tier         = defs[i].tier;
+		n->homeVillage  = 0;
 
 		m_Scene.Add(n);
 	}
 }
 
-// 마을 바깥의 몬스터.
-//
-// 폐허와 달리 방이 없으므로 "마을에서 멀수록 짙어지는" 분포로 뿌린다.
-// STORY.md §13-2 HV_STIR — 뒤척임이 커지면 서식 범위가 마을 쪽으로 넓어진다.
-void Game::SpawnVillageMonsters()
+// 나머지 네 마을. 성격별 구성비로 만든다.
+void Game::SpawnVillage(int index, int& nameCursor)
 {
-	const int   TRIES     = 2600;
-	const float SAFE_DIST = 22.0f;   // 이 안쪽은 마을이다. 몬스터를 두지 않는다.
+	const VillageDef& v = VILLAGES[index];
 
-	unsigned int rng  = 0x51EEDu ^ (unsigned int)(m_Hidden.stir * 7919);
+	int               mixLen = 0;
+	const VillageMix* mix    = MixFor(v.style, mixLen);
+
+	unsigned int rng  = 0x9E3779B9u ^ (unsigned int)(index * 2654435761u);
 	int          made = 0;
 
-	// 뒤척임이 크면 더 많이, 더 가까이 나온다.
-	int   budget = 40 + m_Hidden.stir;
-	float reach  = m_Hidden.MonstersRising() ? 0.72f : 1.0f;
+	for (int m = 0; m < mixLen; ++m)
+	for (int k = 0; k < mix[m].count; ++k)
+	{
+		if (made >= VILLAGE_NPC)
+			break;
 
-	for (int i = 0; i < TRIES && made < budget; ++i)
+		rng = rng * 1664525u + 1013904223u;
+
+		// 광장을 둘러싸고 흩어 놓는다. 집 고리(8.5~12.5)보다 안쪽이다.
+		float a = (float)((rng >> 8) % 6283u) * 0.001f;
+
+		rng = rng * 1664525u + 1013904223u;
+		float r = 2.5f + (float)((rng >> 8) % 1000u) * 0.0085f;
+
+		float px = v.x + cosf(a) * r;
+		float py = v.y + sinf(a) * r;
+
+		FindFreeSpot(px, py, BODY_RADIUS);
+
+		const wchar_t* name = NAME_POOL[nameCursor % NAME_POOL_SIZE];
+		++nameCursor;
+
+		int at = mix[m].archetype;
+
+		NpcActor* n = new NpcActor(name, DialogueForArchetype(at), -1,
+		                           (made * 5 + index * 3) % 14, 1.0f);
+
+		n->SetHome(px, py);
+		n->SetSeed((float)(index * 31 + made) * 1.7f);
+		n->SetupFrom(at, (unsigned int)(index * 7919 + made * 104729));
+
+		n->homeVillage = index;
+
+		// 외지 학자만 물들지 않았다 (R3).
+		n->isTuned = (at != AT_SCHOLAR);
+
+		m_Scene.Add(n);
+
+		++made;
+	}
+}
+
+// 길목의 산적. 마을 사람 수에는 넣지 않는다 — 그들은 주민이 아니다.
+void Game::SpawnBandits()
+{
+	static const wchar_t* BANDIT_NAMES[] =
+	{
+		L"갈퀴", L"톱니", L"녹슨 핀", L"두꺼비", L"외눈 바르크",
+		L"쐐기", L"재칼", L"무른 손", L"검은 이빨", L"세 손가락",
+		L"가시", L"구렁", L"뭉개진 코", L"회색 늑대", L"마른 침",
+	};
+
+	int made = 0;
+
+	for (int c = 0; c < BANDIT_CAMP_COUNT; ++c)
+	for (int k = 0; k < 5; ++k)
+	{
+		float a = (float)k / 5.0f * 6.2832f;
+		float r = 2.0f + (float)(k % 3) * 1.4f;
+
+		float px = BANDIT_CAMPS[c].x + cosf(a) * r;
+		float py = BANDIT_CAMPS[c].y + sinf(a) * r;
+
+		FindFreeSpot(px, py, BODY_RADIUS);
+
+		NpcActor* n = new NpcActor(BANDIT_NAMES[made % 15], 26, -1,
+		                           (made * 3) % 14, 1.0f);
+
+		n->SetHome(px, py);
+		n->SetSeed((float)made * 2.3f);
+		n->SetupFrom(AT_BANDIT, (unsigned int)(0xBAD00000u + made * 104729));
+
+		n->homeVillage = -1;   // 돌아갈 마을이 없다
+
+		m_Scene.Add(n);
+
+		++made;
+	}
+}
+
+void Game::SpawnVillagers()
+{
+	SpawnHubVillagers();
+
+	int nameCursor = 0;
+
+	for (int v = 1; v < VILLAGE_COUNT; ++v)
+		SpawnVillage(v, nameCursor);
+
+	SpawnBandits();
+
+	// 잠입 신도 (§2-6) — 주민 중 1~3명이 회차마다 다르게 교단원이 된다.
+	// 신앙심이 유난히 높은 쪽이 먼저 넘어간다. 무작위보다 이쪽이 읽힌다.
+	const std::vector<Actor*>& all = m_Scene.All();
+
+	// 시드는 폐허 생성과 같은 출처를 쓴다 — 회차마다 신도 수가 달라야 한다.
+	unsigned int seed = 0xC0FFEEu ^ (unsigned int)(m_RespawnRng * 2654435761u);
+	int          want = 1 + (int)((seed >> 11) % 3u);
+	int planted = 0;
+
+	for (size_t i = 0; i < all.size() && planted < want; ++i)
+	{
+		if (all[i]->Kind() != ACTOR_NPC)
+			continue;
+
+		NpcActor* n = (NpcActor*)all[i];
+
+		if (n->Archetype() == AT_VILLAGER && n->Trait().faith > 0.62f)
+		{
+			n->covertCultist = true;
+			++planted;
+		}
+	}
+}
+
+
+// 빈 들판에 몬스터 한 마리를 놓는다. 자리를 못 찾으면 false.
+//
+// awayFrom 은 "여기서 멀리" — 리젠할 때 플레이어 눈앞에 솟아나지 않게 한다.
+bool Game::SpawnOneMonster(unsigned int& rng, float awayX, float awayY, float awayDist)
+{
+	for (int i = 0; i < 40; ++i)
 	{
 		rng = rng * 1664525u + 1013904223u;
 		float fx = (float)((rng >> 8) % 100000u) * 0.00001f * (float)(MAP_W - 8) + 4.0f;
@@ -523,49 +684,116 @@ void Game::SpawnVillageMonsters()
 		if (!m_World.IsOpenGround(fx, fy))
 			continue;
 
-		float dx = fx - VILLAGE_CX;
-		float dy = fy - VILLAGE_CY;
-		float d  = sqrtf(dx * dx + dy * dy);
-
-		if (d < SAFE_DIST * reach)
+		// 사람 사는 자리와 그 앞마당은 비워 둔다.
+		if (NearOutpost(fx, fy, 8.0f))
 			continue;
 
-		// 거점 앞마당도 비워 둔다. 산적이 자기 모닥불에서 초커와 싸우면 곤란하다.
-		if (NearOutpost(fx, fy, 11.0f))
+		float ax = fx - awayX;
+		float ay = fy - awayY;
+
+		if (ax * ax + ay * ay < awayDist * awayDist)
 			continue;
+
+		// 마을에서 멀수록 험한 놈이 나온다 — 폐허의 "안쪽 방일수록" 과 같은 원리.
+		float best = 1e9f;
+
+		for (int v = 0; v < VILLAGE_COUNT; ++v)
+		{
+			float dx = fx - VILLAGES[v].x;
+			float dy = fy - VILLAGES[v].y;
+			float d2 = dx * dx + dy * dy;
+
+			if (d2 < best)
+				best = d2;
+		}
+
+		float d = sqrtf(best);
 
 		rng = rng * 1664525u + 1013904223u;
 
-		// 멀수록 험한 놈이 나온다 — 폐허의 "안쪽 방일수록" 규칙과 같은 원리.
 		int kind = 0;
 
-		if      (d > 95.0f) kind = (int)((rng >> 8) % 3u);
-		else if (d > 55.0f) kind = (int)((rng >> 8) % 2u);
+		if      (d > 46.0f) kind = (int)((rng >> 8) % 3u);
+		else if (d > 30.0f) kind = (int)((rng >> 8) % 2u);
 
 		MonsterActor* m = new MonsterActor(kind);
 
 		m->x = fx;
 		m->y = fy;
-		m->SetSeed((float)made * 1.9f);
+		m->SetSeed((float)(rng % 997u) * 0.37f);
 
 		m_Scene.Add(m);
 
-		++made;
+		return true;
 	}
+
+	return false;
 }
 
-// 거점 앞마당인지. 몬스터 배치에서 걸러 낸다.
+// 마을과 마을 사이의 들판을 채운다.
+void Game::SpawnVillageMonsters()
+{
+	unsigned int rng = 0x51EEDu ^ (unsigned int)(m_Hidden.stir * 7919);
+
+	for (int i = 0; i < MonsterTarget(); ++i)
+		SpawnOneMonster(rng, 0.0f, 0.0f, 0.0f);
+}
+
+// 목표 마릿수. 뒤척임이 커지면 들판이 더 붐빈다 (§13-2 HV_STIR).
+int Game::MonsterTarget() const
+{
+	return MONSTER_BASE + m_Hidden.stir / 2;
+}
+
+// 사냥당한 만큼 다른 곳에서 다시 채운다.
+//
+// 0.5초마다 불린다. 한 번에 조금씩만 채워서, 무리를 쓸어버린 직후에도
+// 같은 자리에 우르르 솟아나지 않게 한다.
+void Game::MaintainMonsters(int aliveNow)
+{
+	int want = MonsterTarget() - aliveNow;
+
+	if (want <= 0)
+		return;
+
+	if (want > 6)
+		want = 6;
+
+	float px = (m_Player != 0) ? m_Player->WorldX() : 0.0f;
+	float py = (m_Player != 0) ? m_Player->WorldY() : 0.0f;
+
+	unsigned int rng = m_RespawnRng;
+
+	for (int i = 0; i < want; ++i)
+	{
+		// 플레이어에게서 45타일 밖 — 화면 밖이다.
+		if (!SpawnOneMonster(rng, px, py, 45.0f))
+			break;
+	}
+
+	m_RespawnRng = rng;
+}
+
+// 사람이 사는 자리인지. 몬스터 배치에서 걸러 낸다.
 bool Game::NearOutpost(float x, float y, float radius) const
 {
-	const float px[5] = { CAMP_BANDIT_X, CAMP_SILENCE_X, SHRINE_CHOIR_X, FARM_OUT_X, MARSH_X };
-	const float py[5] = { CAMP_BANDIT_Y, CAMP_SILENCE_Y, SHRINE_CHOIR_Y, FARM_OUT_Y, MARSH_Y };
-
-	for (int i = 0; i < 5; ++i)
+	for (int i = 0; i < VILLAGE_COUNT; ++i)
 	{
-		float dx = x - px[i];
-		float dy = y - py[i];
+		float dx = x - VILLAGES[i].x;
+		float dy = y - VILLAGES[i].y;
+		float r  = VILLAGE_RADIUS + radius;
 
-		if (dx * dx + dy * dy < radius * radius)
+		if (dx * dx + dy * dy < r * r)
+			return true;
+	}
+
+	for (int i = 0; i < BANDIT_CAMP_COUNT; ++i)
+	{
+		float dx = x - BANDIT_CAMPS[i].x;
+		float dy = y - BANDIT_CAMPS[i].y;
+		float r  = 11.0f + radius;
+
+		if (dx * dx + dy * dy < r * r)
 			return true;
 	}
 
@@ -584,38 +812,73 @@ bool Game::NearOutpost(float x, float y, float radius) const
 
 namespace
 {
-	// 거점 — 모니터가 "지역별" 집계를 낼 단위.
-	struct District
+	// 지역 — 모니터가 집계를 낼 단위. 마을 다섯 + 길목 야영지 셋.
+	// 어디에도 들지 않으면 들판이다.
+	static const int DISTRICT_COUNT = VILLAGE_COUNT + BANDIT_CAMP_COUNT;
+
+	static const wchar_t* CAMP_NAMES[BANDIT_CAMP_COUNT] =
 	{
-		const wchar_t* name;
-		float x, y, r;
+		L"까마귀발 야영지", L"남쪽 길목", L"서쪽 길목",
 	};
 
-	static const District DISTRICTS[] =
+	const wchar_t* DistrictName(int i)
 	{
-		{ L"라벤홀",        VILLAGE_CX,     VILLAGE_CY,     26.0f },
-		{ L"산적 야영지",   CAMP_BANDIT_X,  CAMP_BANDIT_Y,  14.0f },
-		{ L"수도회 야영지", CAMP_SILENCE_X, CAMP_SILENCE_Y, 13.0f },
-		{ L"성가대 은신처", SHRINE_CHOIR_X, SHRINE_CHOIR_Y, 13.0f },
-		{ L"외딴 농가",     FARM_OUT_X,     FARM_OUT_Y,     13.0f },
-		{ L"늪 오두막",     MARSH_X,        MARSH_Y,        12.0f },
-	};
+		if (i < 0 || i >= DISTRICT_COUNT)
+			return L"들판";
 
-	static const int DISTRICT_COUNT = (int)(sizeof(DISTRICTS) / sizeof(DISTRICTS[0]));
+		if (i < VILLAGE_COUNT)
+			return VILLAGES[i].name;
 
-	// 어느 거점에도 안 들면 -1 (들판).
+		return CAMP_NAMES[i - VILLAGE_COUNT];
+	}
+
+	void DistrictPos(int i, float& x, float& y, float& r)
+	{
+		if (i < VILLAGE_COUNT)
+		{
+			x = VILLAGES[i].x;
+			y = VILLAGES[i].y;
+			r = VILLAGE_RADIUS + 4.0f;
+
+			return;
+		}
+
+		const BanditCamp& c = BANDIT_CAMPS[i - VILLAGE_COUNT];
+
+		x = c.x;
+		y = c.y;
+		r = 12.0f;
+	}
+
+	// 어느 지역에도 안 들면 -1 (들판).
 	int DistrictAt(float x, float y)
 	{
 		for (int i = 0; i < DISTRICT_COUNT; ++i)
 		{
-			float dx = x - DISTRICTS[i].x;
-			float dy = y - DISTRICTS[i].y;
+			float dx, dy, r;
+			DistrictPos(i, dx, dy, r);
 
-			if (dx * dx + dy * dy < DISTRICTS[i].r * DISTRICTS[i].r)
+			dx = x - dx;
+			dy = y - dy;
+
+			if (dx * dx + dy * dy < r * r)
 				return i;
 		}
 
 		return -1;
+	}
+
+	const char* StyleName(int st)
+	{
+		switch (st)
+		{
+		case VS_MINE:   return "광산촌";
+		case VS_SHORE:  return "어촌";
+		case VS_SHRINE: return "성지";
+		case VS_FORT:   return "요새";
+
+		default:        return "농촌";
+		}
 	}
 
 	const char* FactionName(int f)
@@ -654,6 +917,19 @@ namespace
 		case TIER_T2: return "T2";
 
 		default:      return "T3";
+		}
+	}
+
+	const char* EventKindName(int k)
+	{
+		switch (k)
+		{
+		case EV_PLAYER_KILL: return "playerKill";
+		case EV_MURDER:      return "murder";
+		case EV_PLAYER_DOWN: return "playerDown";
+		case EV_THRESHOLD:   return "threshold";
+
+		default:             return "kill";
 		}
 	}
 
@@ -761,6 +1037,118 @@ namespace
 		out += key;
 		out += "\":";
 		out += (v ? "true" : "false");
+	}
+}
+
+bool Game::VillageKnows(int v, unsigned int id) const
+{
+	if (v < 0 || v >= VILLAGE_COUNT || id == 0)
+		return false;
+
+	for (int i = 0; i < KNOWN_CAP; ++i)
+		if (m_VillageKnown[v][i] == id)
+			return true;
+
+	return false;
+}
+
+// 마을이 소문을 처음 들었다. 그때 한 번만 공포가 오른다.
+void Game::VillageLearn(int v, unsigned int id, int weight)
+{
+	if (v < 0 || v >= VILLAGE_COUNT || id == 0)
+		return;
+
+	m_VillageKnown[v][m_VillageKnownHead[v]] = id;
+	m_VillageKnownHead[v] = (m_VillageKnownHead[v] + 1) % KNOWN_CAP;
+
+	m_Hidden.fear[v] += weight;
+
+	if (m_Hidden.fear[v] > 100)
+		m_Hidden.fear[v] = 100;
+}
+
+// 소문을 한 걸음 퍼뜨린다 (STORY.md §14-6).
+//
+// 두 단계뿐이다.
+//   1) 새 사건을 **본 사람**이 기억한다 (현장 반경 안).
+//   2) 기억하는 사람이 **지금 서 있는 마을**이 그 이야기를 알게 된다.
+//
+// 그래서 소문은 사람의 걸음보다 빨리 가지 못한다. 상인이 이웃 마을까지
+// 걸어가는 20초 동안, 저쪽은 아무것도 모른 채로 있다.
+void Game::SpreadRumors()
+{
+	// ── 1) 목격 ──
+	unsigned int newest = EventLog::LastId();
+
+	if (newest > m_LastEventId)
+	{
+		std::vector<Actor*> witnesses;
+
+		for (int i = 0; i < EventLog::Count(); ++i)
+		{
+			const WorldEvent& e = EventLog::At(i);
+
+			if (e.id <= m_LastEventId)
+				break;   // At(0) 이 가장 최근이라, 옛것에 닿으면 끝이다
+
+			if (e.weight <= 0)
+				continue;
+
+			m_Scene.QueryNear(e.x, e.y, 14.0f, ACTOR_NPC, witnesses);
+
+			for (size_t k = 0; k < witnesses.size(); ++k)
+			{
+				NpcActor* n = (NpcActor*)witnesses[k];
+
+				if (!n->IsDying())
+					n->LearnRumor(e.id);
+			}
+		}
+
+		m_LastEventId = newest;
+	}
+
+	// ── 2) 옮기기 ──
+	// 마을에 들어와 있는 사람의 주머니를 턴다. homeVillage 가 아니라 **지금 위치**로
+	// 판정해야 한다 — 떠난 순간이 아니라 도착한 순간에 소문이 닿아야 하기 때문이다.
+	const std::vector<Actor*>& all = m_Scene.All();
+
+	for (size_t i = 0; i < all.size(); ++i)
+	{
+		if (all[i]->Kind() != ACTOR_NPC)
+			continue;
+
+		NpcActor* n = (NpcActor*)all[i];
+
+		if (n->IsDying())
+			continue;
+
+		int v = DistrictAt(n->WorldX(), n->WorldY());
+
+		if (v < 0 || v >= VILLAGE_COUNT)
+			continue;   // 길목 야영지와 들판에는 소문이 고이지 않는다
+
+		for (int r = 0; r < NpcActor::RUMOR_CAP; ++r)
+		{
+			unsigned int id = n->rumor[r];
+
+			if (id == 0 || VillageKnows(v, id))
+				continue;
+
+			// 무게를 찾으려면 사건을 되짚어야 한다. 고리가 64칸이라 금방이다.
+			int weight = 0;
+
+			for (int e = 0; e < EventLog::Count(); ++e)
+			{
+				if (EventLog::At(e).id == id)
+				{
+					weight = EventLog::At(e).weight;
+					break;
+				}
+			}
+
+			VillageLearn(v, id, weight);
+		}
 	}
 }
 
@@ -894,10 +1282,64 @@ void Game::PushMonitorSnapshot()
 		npcs += ',';  AppendBool(npcs, "dying",  n->IsDying());
 
 		npcs += ",\"district\":";
-		AppendJsonString(npcs, (d < 0) ? L"들판" : DISTRICTS[d].name);
+		AppendJsonString(npcs, DistrictName(d));
 
 		npcs += '}';
 	}
+
+	// 사냥당한 만큼 다시 채운다. 여기는 이미 액터를 전수 조회한 자리라
+	// 살아 있는 마릿수를 공짜로 알고 있다.
+	MaintainMonsters(nAliveMonster);
+
+	// 소문은 사람을 타고 퍼진다. 공포도가 오르는 것도 여기서다.
+	SpreadRumors();
+
+	// ── 마을의 상태가 바뀌는 순간을 잡는다 ──
+	//
+	// 수치가 60 을 넘은 "상태" 는 카드에 늘 떠 있지만, 넘은 "순간" 은 지나가면 사라진다.
+	// 사건으로 박아 두어야 나중에 "이때부터 자경단이 돌기 시작했다" 를 짚을 수 있다.
+	if (m_Hidden.VigilanteActive() != m_WasVigilante)
+	{
+		m_WasVigilante = m_Hidden.VigilanteActive();
+
+		EventLog::Push(m_Time, EV_THRESHOLD, 0, L"공포도",
+		               m_WasVigilante ? L"자경단 결성" : L"자경단 해산",
+		               VILLAGE_CX, VILLAGE_CY, m_Hidden);
+	}
+
+	if (m_Hidden.ChoirKilling() != m_WasChoirKilling)
+	{
+		m_WasChoirKilling = m_Hidden.ChoirKilling();
+
+		EventLog::Push(m_Time, EV_THRESHOLD, 0, L"교단 세력",
+		               m_WasChoirKilling ? L"마을 내 암살 시작" : L"암살 중단",
+		               VILLAGE_CX, VILLAGE_CY, m_Hidden);
+	}
+
+	if (m_Hidden.MonstersRising() != m_WasMonstersRising)
+	{
+		m_WasMonstersRising = m_Hidden.MonstersRising();
+
+		EventLog::Push(m_Time, EV_THRESHOLD, 0, L"뒤척임",
+		               m_WasMonstersRising ? L"몬스터 증가" : L"몬스터 진정",
+		               VILLAGE_CX, VILLAGE_CY, m_Hidden);
+	}
+
+	// ── 추이 ──
+	// 0.5초마다 한 점, 240점이면 2분치. 그 이상은 그래프에서 읽히지도 않는다.
+	Sample sm;
+
+	sm.t            = m_Time;
+	sm.fear         = m_Hidden.FearAvg();
+	sm.choir        = m_Hidden.choir;
+	sm.stir         = m_Hidden.stir;
+	sm.npcAlive     = nAliveNpc;
+	sm.monsterAlive = nAliveMonster;
+
+	m_History.push_back(sm);
+
+	if (m_History.size() > 240)
+		m_History.erase(m_History.begin());
 
 	// ── 조립 ──
 	std::string j;
@@ -917,7 +1359,8 @@ void Game::PushMonitorSnapshot()
 	j += '}';
 
 	j += ",\"hidden\":{";
-	AppendInt(j, "fear",  m_Hidden.fear);
+	AppendInt(j, "fear",  m_Hidden.FearAvg());
+	j += ',';  AppendInt(j, "fearMax", m_Hidden.FearMax());
 	j += ',';  AppendInt(j, "choir", m_Hidden.choir);
 	j += ',';  AppendInt(j, "stir",  m_Hidden.stir);
 	j += ',';  AppendBool(j, "vigilante",      m_Hidden.VigilanteActive());
@@ -954,6 +1397,7 @@ void Game::PushMonitorSnapshot()
 	j += ',';  AppendInt(j, "maxHp", m_Stats.maxHp);
 	j += ',';  AppendInt(j, "level", m_Stats.level);
 	j += ',';  AppendInt(j, "kills", m_Killed);
+	j += ',';  AppendBool(j, "outlaw", (m_Player != 0) && m_Player->outlaw);
 	j += '}';
 
 	// ── 지역별 ──
@@ -965,13 +1409,17 @@ void Game::PushMonitorSnapshot()
 			j += ',';
 
 		j += "{\"name\":";
-		AppendJsonString(j, (i == DISTRICT_COUNT) ? L"들판" : DISTRICTS[i].name);
+		AppendJsonString(j, DistrictName(i));
 
 		if (i < DISTRICT_COUNT)
 		{
-			j += ',';  AppendNum(j, "x", DISTRICTS[i].x, 1);
-			j += ',';  AppendNum(j, "y", DISTRICTS[i].y, 1);
-			j += ',';  AppendNum(j, "r", DISTRICTS[i].r, 1);
+			float dx, dy, dr;
+			DistrictPos(i, dx, dy, dr);
+
+			j += ',';  AppendNum(j, "x", dx, 1);
+			j += ',';  AppendNum(j, "y", dy, 1);
+			j += ',';  AppendNum(j, "r", dr, 1);
+			j += ',';  AppendBool(j, "village", i < VILLAGE_COUNT);
 		}
 
 		int cnt = agg[i].npc;
@@ -983,6 +1431,82 @@ void Game::PushMonitorSnapshot()
 
 		j += ',';  AppendNum(j, "avgFear",       (cnt > 0) ? agg[i].fear       / cnt : 0.0f, 2);
 		j += ',';  AppendNum(j, "avgAggression", (cnt > 0) ? agg[i].aggression / cnt : 0.0f, 2);
+
+		// 마을만 가지는 것 — 공포도와 아는 소문. 길목 야영지와 들판에는 없다.
+		if (i < VILLAGE_COUNT)
+		{
+			int known = 0;
+
+			for (int k = 0; k < KNOWN_CAP; ++k)
+				if (m_VillageKnown[i][k] != 0)
+					++known;
+
+			j += ',';  AppendInt(j, "fear",  m_Hidden.fear[i]);
+			j += ',';  AppendInt(j, "known", known);
+			j += ',';  AppendStr(j, "style", StyleName(VILLAGES[i].style));
+		}
+
+		j += '}';
+	}
+
+	j += ']';
+
+	// ── 사건 ──
+	j += ",\"events\":[";
+
+	for (int i = 0; i < EventLog::Count(); ++i)
+	{
+		const WorldEvent& e = EventLog::At(i);
+
+		if (i > 0)
+			j += ',';
+
+		j += '{';
+
+		AppendNum(j, "t", e.t, 1);
+		j += ',';  AppendStr(j, "kind", EventKindName(e.kind));
+
+		j += ",\"actor\":";
+		AppendJsonString(j, e.actor);
+
+		j += ",\"target\":";
+		AppendJsonString(j, e.target);
+
+		int ed = DistrictAt(e.x, e.y);
+
+		j += ",\"district\":";
+		AppendJsonString(j, DistrictName(ed));
+
+		j += ',';  AppendNum(j, "x", e.x, 1);
+		j += ',';  AppendNum(j, "y", e.y, 1);
+
+		j += ',';  AppendInt(j, "fear",  e.fear);
+		j += ',';  AppendInt(j, "choir", e.choir);
+		j += ',';  AppendInt(j, "stir",  e.stir);
+
+		j += '}';
+	}
+
+	j += ']';
+
+	// ── 추이 ──
+	j += ",\"history\":[";
+
+	for (size_t i = 0; i < m_History.size(); ++i)
+	{
+		const Sample& h = m_History[i];
+
+		if (i > 0)
+			j += ',';
+
+		j += '{';
+
+		AppendNum(j, "t", h.t, 1);
+		j += ',';  AppendInt(j, "fear",    h.fear);
+		j += ',';  AppendInt(j, "choir",   h.choir);
+		j += ',';  AppendInt(j, "stir",    h.stir);
+		j += ',';  AppendInt(j, "npc",     h.npcAlive);
+		j += ',';  AppendInt(j, "monster", h.monsterAlive);
 
 		j += '}';
 	}
@@ -1077,6 +1601,15 @@ void Game::BuildVillageScene()
 	Prof::SetLabel("village");
 
 	m_World.Generate();
+
+	// 레벨이 바뀌면 사건과 추이도 끊는다. 폐허에서 죽은 기록이
+	// 마을 타임라인에 섞이면 읽을 수 없는 로그가 된다.
+	EventLog::Clear();
+	m_History.clear();
+
+	m_WasVigilante      = m_Hidden.VigilanteActive();
+	m_WasChoirKilling   = m_Hidden.ChoirKilling();
+	m_WasMonstersRising = m_Hidden.MonstersRising();
 
 	// Scene::Clear 가 기존 액터를 전부 지우므로, 붙들고 있던 포인터도 함께 버린다.
 	m_Scene.Clear();
@@ -1254,11 +1787,37 @@ void Game::Update(float dt)
 		CollectPickups();
 	}
 
+	// Reap 이 지우기 전에 Game 쪽 포인터도 내려놓는다.
+	// 상호작용 대상은 Update 앞에서 정해지고 UI 는 Reap 뒤에 그려서,
+	// 그사이 대상이 죽으면 지워진 액터의 이름을 읽게 된다.
+	if (m_FocusNpc != 0 && !m_FocusNpc->alive)
+		m_FocusNpc = 0;
+
+	if (m_TalkingNpc != 0 && !m_TalkingNpc->alive)
+	{
+		m_TalkingNpc   = 0;
+		m_DialogueOpen = false;
+	}
+
 	m_Scene.Reap();
 
 	{
 		PROF_SCOPE(PROF_UPD_MOTES);
 		UpdateMotes(dt);
+	}
+
+	// 공포는 가만두면 가라앉는다 (§13-2 — 마르타 생존 일일 −1, 순찰 일일 −2).
+	// 밤낮 주기가 없어서 실시간으로 대신한다. 이게 없으면 수치가 한 방향으로만
+	// 쌓여서, 한 번 오른 공포도가 영영 안 내려간다.
+	m_FearDecay -= dt;
+
+	if (m_FearDecay <= 0.0f)
+	{
+		m_FearDecay = 12.0f;
+
+		for (int v = 0; v < VILLAGE_COUNT; ++v)
+			if (m_Hidden.fear[v] > 0)
+				--m_Hidden.fear[v];
 	}
 
 	m_MonitorTimer -= dt;

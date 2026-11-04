@@ -3,6 +3,7 @@
 
 bool Input::s_Held[256]    = { false };
 bool Input::s_Pressed[256] = { false };
+bool Input::s_Shift        = false;
 
 unsigned char Input::Normalize(unsigned char key)
 {
@@ -21,8 +22,11 @@ void Input::Reset()
 	}
 }
 
-void Input::OnKeyDown(unsigned char key)
+void Input::OnKeyDown(unsigned char key, int mods)
 {
+	// GLUT_ACTIVE_SHIFT 는 1. freeglut 헤더를 Input 으로 끌어오지 않으려고 값만 쓴다.
+	s_Shift = (mods & 1) != 0;
+
 	unsigned char k = Normalize(key);
 
 	// glutIgnoreKeyRepeat(1) 을 걸어두었지만, 만약을 대비해
@@ -52,4 +56,9 @@ bool Input::Held(unsigned char key)
 bool Input::Pressed(unsigned char key)
 {
 	return s_Pressed[Normalize(key)];
+}
+
+bool Input::Shift()
+{
+	return s_Shift;
 }

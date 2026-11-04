@@ -76,6 +76,12 @@ public:
 
 	virtual int Kind() const { return ACTOR_GENERIC; }
 
+	// 다른 액터가 사라지기 직전에 불린다. 그 액터를 가리키고 있었다면 내려놔야 한다.
+	//
+	// 액터끼리는 서로를 날포인터로 가리킨다(NPC 가 노리는 상대 등). Scene 이 그냥
+	// delete 하면 다음 프레임에 해제된 메모리를 읽는다.
+	virtual void ForgetActor(const Actor* gone) { (void)gone; }
+
 	// ── 계층 ──
 	void Attach(Actor* parent);
 	void Detach();

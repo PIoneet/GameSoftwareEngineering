@@ -1,5 +1,8 @@
 #pragma once
 
+// 공포도를 마을마다 따로 들기 때문에 마을 수가 필요하다.
+#include "World.h"
+
 // docs/STORY.md 의 데이터 정의를 코드로 옮긴 것.
 //
 // 규칙(STORY.md §0-2): 여기 있는 ID 는 문서와 이름이 같아야 한다.
@@ -107,15 +110,98 @@ inline bool CanPerceive(bool observerTuned, bool observerAnchor, bool targetEras
 // 신호(§13-3)로만 드러난다 — 문이 닫히고, 순찰이 늘고, 몬스터가 많아진다.
 struct HiddenState
 {
-	int fear  = 10;   // HV_FEAR  마을 공포도   0~100
-	int choir = 20;   // HV_CHOIR 교단 세력     0~100
-	int stir  =  5;   // HV_STIR  뒤척임        0~100
+	// HV_FEAR 는 마을마다 따로 선다.
+	//
+	// 모르는 일은 무섭지 않다. 건너 마을에서 사람이 죽어도 소문이 닿기 전에는
+	// 여기 공포도가 오르지 않는다 — 그래서 소문을 나르는 NPC 가 의미를 갖는다.
+	int fear[VILLAGE_COUNT] = { 10, 10, 10, 10, 10 };
 
-	// 임계 효과 (§13-2)
-	bool VigilanteActive() const { return fear  >= 60; }   // 자경단 결성
-	bool ChoirKilling()    const { return choir >= 70; }   // 마을 내 암살
-	bool MonstersRising()  const { return stir  >= 30; }   // 몬스터 증가
+	int choir = 20;   // HV_CHOIR 교단 세력  0~100
+	int stir  =  5;   // HV_STIR  뒤척임     0~100
+
+	int FearAt(int v) const
+	{
+		return (v >= 0 && v < VILLAGE_COUNT) ? fear[v] : 0;
+	}
+
+	int FearMax() const
+	{
+		int m = 0;
+
+		for (int i = 0; i < VILLAGE_COUNT; ++i)
+			if (fear[i] > m) m = fear[i];
+
+		return m;
+	}
+
+	int FearAvg() const
+	{
+		int sum = 0;
+
+		for (int i = 0; i < VILLAGE_COUNT; ++i)
+			sum += fear[i];
+
+		return sum / VILLAGE_COUNT;
+	}
+
+	// 임계 효과 (§13-2). 한 마을이라도 넘으면 그 효과가 돈다.
+	bool VigilanteActive() const { return FearMax() >= 60; }
+	bool ChoirKilling()    const { return choir    >= 70; }
+	bool MonstersRising()  const { return stir     >= 30; }
 };
+
+
+// ── 사건 기록 (§14-5 사망의 파급) ──
+//
+// 죽음은 0.8초 뒤 Scene::Reap 이 시신째 지운다. 아무 기록도 남기지 않으면
+// 모니터에서는 인원수가 하나 줄 뿐이라, 누가 왜 죽었는지 알 길이 없다.
+//
+// 사건에는 **그 시점의 월드 상태를 같이 박아 둔다.** "갈퀴가 호드를 죽였다" 만으로는
+// 마을이 어떻게 됐는지 모른다. 공포도가 54 에서 62 로 뛴 걸 같이 봐야 사건이 된다.
+
+enum EventKind
+{
+	EV_KILL,          // NPC 가 NPC 를 죽였다
+	EV_PLAYER_KILL,   // 플레이어가 적을 죽였다
+	EV_MURDER,        // 플레이어가 적대하지 않는 자를 죽였다 — 살인
+	EV_PLAYER_DOWN,   // 플레이어가 쓰러졌다
+	EV_THRESHOLD      // 숨은 변수가 임계를 넘었다 — 마을의 상태가 바뀐 순간
+};
+
+struct WorldEvent
+{
+	// 소문은 이 번호로 오간다. 고리 버퍼라 인덱스는 밀리므로 따로 센다.
+	unsigned int id;
+
+	float t;
+	int   kind;
+
+	// 이 사건을 알게 된 마을의 공포도가 얼마나 오르는가.
+	int   weight;
+
+	wchar_t actor[28];
+	wchar_t target[28];
+
+	// 장소는 좌표로만 남긴다. 어느 지역인지 이름 붙이는 건 보여 주는 쪽의 일이다.
+	float x, y;
+
+	int fear, choir, stir;
+};
+
+namespace EventLog
+{
+	void Clear();
+
+	void Push(float t, int kind, int weight, const wchar_t* actor, const wchar_t* target,
+	          float x, float y, const HiddenState& h);
+
+	// 0 이 가장 최근.
+	int               Count();
+	const WorldEvent& At(int i);
+
+	// 지금까지 발행된 마지막 번호. 새 사건만 골라 처리할 때 쓴다.
+	unsigned int LastId();
+}
 
 // 세력 적대 (§14-3). 같은 편끼리는 싸우지 않는다.
 bool FactionHostile(int a, int b);

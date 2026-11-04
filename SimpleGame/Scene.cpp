@@ -239,7 +239,10 @@ void Scene::Reap()
 
 	CascadeDeath(m_Root, false);
 
+	// 지울 것과 남길 것을 먼저 가른다.
 	std::vector<Actor*> kept;
+	std::vector<Actor*> gone;
+
 	kept.reserve(m_All.size());
 
 	for (size_t i = 0; i < m_All.size(); ++i)
@@ -248,14 +251,26 @@ void Scene::Reap()
 
 		// 루트는 죽지 않는다.
 		if (a->alive || a == m_Root)
-		{
 			kept.push_back(a);
-			continue;
-		}
+		else
+			gone.push_back(a);
+	}
 
+	// 지우기 전에, 남는 쪽이 들고 있던 참조를 내려놓게 한다.
+	//
+	// 이 단계가 없으면 NPC 가 노리던 상대가 사라진 뒤에도 그 포인터를 계속 들고 있다가
+	// 다음 프레임에 해제된 메모리를 읽는다. 주민이 처음 죽었을 때 여기서 튕겼다.
+	for (size_t i = 0; i < kept.size(); ++i)
+	{
+		for (size_t k = 0; k < gone.size(); ++k)
+			kept[i]->ForgetActor(gone[k]);
+	}
+
+	for (size_t i = 0; i < gone.size(); ++i)
+	{
 		// 소멸자가 부모와 자식 관계를 정리한다.
 		Prof::Add(PROF_ACTOR_REAPED);
-		delete a;
+		delete gone[i];
 	}
 
 	m_All.swap(kept);

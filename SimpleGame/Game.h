@@ -59,7 +59,13 @@ private:
 	void BuildVillageScene();
 	void SpawnPropsFromWorld();
 	void SpawnVillagers();
+	void SpawnHubVillagers();
+	void SpawnVillage(int index, int& nameCursor);
+	void SpawnBandits();
 	void SpawnVillageMonsters();
+	bool SpawnOneMonster(unsigned int& rng, float awayX, float awayY, float awayDist);
+	int  MonsterTarget() const;
+	void MaintainMonsters(int aliveNow);
 	void SpawnWildlife();
 
 	// 거점 앞마당인지 — 몬스터 배치에서 걸러 낸다.
@@ -114,6 +120,42 @@ private:
 
 	// 스냅샷 주기. 매 프레임 1만 액터를 훑으면 재는 쪽이 더 비싸진다.
 	float m_MonitorTimer = 0.0f;
+	float m_FearDecay    = 12.0f;
+
+	// 리젠용 난수. 프레임마다 이어서 써야 같은 자리만 고르지 않는다.
+	unsigned int m_RespawnRng = 0x7E57u;
+
+	// ── 소문 (§14-6) ──
+	//
+	// 마을이 아는 사건 번호. 사람이 들고 들어와야 여기 쌓인다.
+	// 공포도는 "들어온 순간" 한 번만 오른다 — 같은 이야기를 두 번 듣는다고
+	// 두 배로 무섭지는 않다.
+	static const int KNOWN_CAP = 24;
+
+	unsigned int m_VillageKnown[VILLAGE_COUNT][KNOWN_CAP] = {};
+	int          m_VillageKnownHead[VILLAGE_COUNT] = {};
+
+	// 여기까지 퍼뜨렸다. 새 사건만 골라 목격자를 찾는다.
+	unsigned int m_LastEventId = 0;
+
+	bool VillageKnows(int v, unsigned int id) const;
+	void VillageLearn(int v, unsigned int id, int weight);
+	void SpreadRumors();
+
+	// 임계를 넘는 "순간"을 잡으려면 직전 상태를 들고 있어야 한다.
+	bool m_WasVigilante      = false;
+	bool m_WasChoirKilling   = false;
+	bool m_WasMonstersRising = false;
+
+	// 추이 — 사건 하나하나보다 "마을이 어느 쪽으로 가고 있는가"가 더 중요하다.
+	struct Sample
+	{
+		float t;
+		int   fear, choir, stir;
+		int   npcAlive, monsterAlive;
+	};
+
+	std::vector<Sample> m_History;
 	ModelLibrary m_Models;
 	Scene        m_Scene;
 

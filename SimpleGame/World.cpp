@@ -4,15 +4,29 @@
 
 #include <cmath>
 
-// 호수 — 타원 하나로 잡고 가장자리를 노이즈로 흔들어 원형 티를 없앤다.
-static const float LAKE_CX = 78.0f;
-static const float LAKE_CY = 82.0f;
-static const float LAKE_RX = 22.0f;
-static const float LAKE_RY = 18.0f;
+const VillageDef VILLAGES[VILLAGE_COUNT] =
+{
+	{ L"라벤홀",  112.0f,   34.0f, VS_FARM    },   // 허브 · 농촌
+	{ L"솔레인",  186.2f,   87.9f, VS_MINE    },   // 광산촌
+	{ L"그레이미어",  157.8f,  175.1f, VS_SHORE   },   // 호숫가 어촌
+	{ L"성소 베일",   66.2f,  175.1f, VS_SHRINE  },   // 성지
+	{ L"애쉬게이트",   37.8f,   87.9f, VS_FORT    },   // 변경 요새
+};
 
-// 마을 + 밭이 차지하는 영역. 이 안에는 숲을 자동 생성하지 않는다.
-static const float TOWN_X0 = 25.0f, TOWN_X1 = 58.0f;
-static const float TOWN_Y0 = 25.0f, TOWN_Y1 = 64.0f;
+// 길 한복판은 피해 바깥으로 11타일 비켜 세운다 — 길목을 지키되 길을 막지는 않는다.
+const BanditCamp BANDIT_CAMPS[BANDIT_CAMP_COUNT] =
+{
+	{  155.6f,   52.0f },
+	{  112.0f,  186.1f },
+	{   41.5f,  134.9f },
+};
+
+// 호수 — 타원 하나로 잡고 가장자리를 노이즈로 흔들어 원형 티를 없앤다.
+// 다섯 마을이 이 물을 둘러싸고 앉는다.
+static const float LAKE_CX = LAKE_X;
+static const float LAKE_CY = LAKE_Y;
+static const float LAKE_RX = 27.0f;
+static const float LAKE_RY = 21.0f;
 
 static int ClampInt(int v, int lo, int hi)
 {
@@ -204,25 +218,26 @@ void World::Generate()
 	}
 
 	// ── 3) 길 ───────────────────────────────────────────────────────
-	CarvePath(VILLAGE_CX, VILLAGE_CY, SPAWN_X, 16.0f, 1.7f);       // 북문 — 숲을 통과해 들어온다
-	CarvePath(VILLAGE_CX, VILLAGE_CY, SHORE_X, SHORE_Y, 1.4f);     // 호숫가
-	CarvePath(VILLAGE_CX, VILLAGE_CY, 30.0f, 56.0f, 1.2f);         // 밭
-	CarvePath(VILLAGE_CX, VILLAGE_CY, 60.0f, 32.0f, 1.1f);         // 동쪽 들길
+	// 이웃한 마을끼리 고리로 잇는다. 어느 마을에서 출발해도 양쪽으로 길이 있고,
+	// 소문을 나르는 NPC 와 산적이 같은 길을 쓴다.
+	for (int i = 0; i < VILLAGE_COUNT; ++i)
+	{
+		const VillageDef& a = VILLAGES[i];
+		const VillageDef& b = VILLAGES[(i + 1) % VILLAGE_COUNT];
 
-	// 외곽으로 뻗는 길. 중간에 갈라지는 지점을 두어 한 줄기로 보이지 않게 한다.
-	CarvePath(60.0f, 32.0f, CAMP_SILENCE_X, CAMP_SILENCE_Y, 1.2f);            // 동 — 수도회
-	CarvePath(SHORE_X, SHORE_Y, 110.0f, 120.0f, 1.2f);                        // 남동 — 호수 건너
-	CarvePath(110.0f, 120.0f, CAMP_BANDIT_X, CAMP_BANDIT_Y, 1.0f);            //      산적
-	CarvePath(110.0f, 120.0f, MARSH_X, MARSH_Y, 1.0f);                        //      늪
-	CarvePath(30.0f, 56.0f, FARM_OUT_X, FARM_OUT_Y, 1.1f);                    // 남 — 외딴 농가
-	CarvePath(FARM_OUT_X, FARM_OUT_Y, SHRINE_CHOIR_X, SHRINE_CHOIR_Y, 0.9f);  //      성가대
+		CarvePath(a.x, a.y, b.x, b.y, 1.5f);
+	}
+
+	// 허브에서 호숫가 비석으로 내려가는 샛길 — 서장 퀘스트의 동선.
+	CarvePath(VILLAGE_CX, VILLAGE_CY, SHORE_X, SHORE_Y, 1.2f);
 
 	// 비석이 설 자리는 마른 모래로 만들어 둔다.
 	ForceSand(SIGIL_X, SIGIL_Y, 3.4f);
 
 	// ── 4) 배치 ─────────────────────────────────────────────────────
-	PlaceVillage();
-	PlaceFarm();
+	for (int i = 0; i < VILLAGE_COUNT; ++i)
+		PlaceVillageAt(VILLAGES[i].x, VILLAGES[i].y, VILLAGES[i].style);
+
 	PlaceOutposts();
 	PlaceShore();
 	PlaceForest();
@@ -235,77 +250,10 @@ void World::Generate()
 //  배치
 // ─────────────────────────────────────────────────────────────────────────
 
-void World::PlaceVillage()
-{
-	// 여관과 예배당 — 마을에서 가장 큰 건물 둘
-	Add(OBJ_INN,    34.0f, 34.0f, 2.1f, 2.1f, 168.0f, 136.0f, true);
-	Add(OBJ_CHAPEL, 36.0f, 27.5f, 1.9f, 1.9f, 140.0f, 158.0f, true);
-
-	// 일반 가옥
-	Add(OBJ_HOUSE, 46.0f, 33.0f, 1.6f, 1.6f, 124.0f, 108.0f, true);   // 대장간
-	Add(OBJ_HOUSE, 32.0f, 46.0f, 1.6f, 1.6f, 118.0f, 102.0f, true);
-	Add(OBJ_HOUSE, 47.0f, 45.5f, 1.6f, 1.6f, 126.0f, 110.0f, true);
-	Add(OBJ_HOUSE, 45.5f, 28.0f, 1.5f, 1.5f, 112.0f,  98.0f, true);
-	Add(OBJ_HOUSE, 52.0f, 40.0f, 1.6f, 1.6f, 122.0f, 106.0f, true);
-	Add(OBJ_HOUSE, 29.5f, 39.5f, 1.6f, 1.6f, 120.0f, 104.0f, true);
-	Add(OBJ_HOUSE, 38.5f, 50.5f, 1.6f, 1.6f, 116.0f, 100.0f, true);
-	Add(OBJ_HOUSE, 50.5f, 52.0f, 1.5f, 1.5f, 114.0f,  98.0f, true);
-
-	// 광장 시설물
-	Add(OBJ_WELL,     44.0f, 36.0f, 0.8f, 0.8f, 54.0f, 50.0f, true);
-	Add(OBJ_BOARD,    36.2f, 43.2f, 0.5f, 0.4f, 48.0f, 56.0f, true);
-	Add(OBJ_CAMPFIRE, 41.0f, 43.0f, 0.7f, 0.7f, 46.0f, 40.0f, true);
-
-	// 호숫길 초입의 등불 — 마을 밖으로 나가는 동선을 밝혀 준다
-	Add(OBJ_LANTERN, 46.5f, 48.0f, 0.35f, 0.35f, 26.0f, 62.0f, true);
-	Add(OBJ_LANTERN, 52.0f, 54.5f, 0.35f, 0.35f, 26.0f, 62.0f, true);
-	Add(OBJ_LANTERN, 38.0f, 34.5f, 0.35f, 0.35f, 26.0f, 62.0f, true);
-
-	// 마을 안 나무와 덤불 — 완전히 휑하지 않게
-	Add(OBJ_TREE, 30.0f, 30.0f, 0.4f, 0.4f, 54.0f, 108.0f, true);
-	Add(OBJ_TREE, 50.5f, 30.5f, 0.4f, 0.4f, 50.0f, 100.0f, true);
-	Add(OBJ_TREE, 35.0f, 54.0f, 0.4f, 0.4f, 56.0f, 112.0f, true);
-	Add(OBJ_TREE, 54.5f, 47.0f, 0.4f, 0.4f, 48.0f,  96.0f, true);
-
-	Add(OBJ_BUSH, 42.5f, 31.0f, 0.4f, 0.4f, 38.0f, 30.0f, true);
-	Add(OBJ_BUSH, 31.5f, 43.0f, 0.4f, 0.4f, 36.0f, 28.0f, true);
-
-	// 잡동사니
-	Add(OBJ_CRATE, 45.0f, 34.5f, 0.4f, 0.4f, 32.0f, 28.0f, true);
-	Add(OBJ_CRATE, 35.2f, 36.0f, 0.4f, 0.4f, 30.0f, 26.0f, true);
-	Add(OBJ_CRATE, 48.5f, 44.0f, 0.4f, 0.4f, 30.0f, 26.0f, true);
-}
-
-void World::PlaceFarm()
-{
-	// 마을 남서쪽 밭. 울타리를 두르고 길이 들어오는 쪽에 출입구를 낸다.
-	const float x0 = 26.0f, x1 = 36.0f;
-	const float y0 = 52.0f, y1 = 62.0f;
-
-	for (float x = x0; x <= x1; x += 1.0f)
-	{
-		bool gate = (x > 29.0f && x < 31.5f);
-
-		if (!gate)
-			Add(OBJ_FENCE, x, y0, 0.45f, 0.35f, 30.0f, 26.0f, true);
-
-		Add(OBJ_FENCE, x, y1, 0.45f, 0.35f, 30.0f, 26.0f, true);
-	}
-
-	for (float y = y0 + 1.0f; y < y1; y += 1.0f)
-	{
-		Add(OBJ_FENCE, x0, y, 0.35f, 0.45f, 30.0f, 26.0f, true);
-		Add(OBJ_FENCE, x1, y, 0.35f, 0.45f, 30.0f, 26.0f, true);
-	}
-
-	Add(OBJ_CRATE, 34.6f, 60.0f, 0.4f, 0.4f, 32.0f, 28.0f, true);
-	Add(OBJ_STUMP, 27.5f, 58.0f, 0.4f, 0.4f, 34.0f, 22.0f, true);
-}
-
 // 거점이 설 자리를 비운다.
 //
-// PlaceForest 는 m_NearPath 가 선 칸을 건너뛴다. 야영지를 길과 같은 취급으로
-// 표시해 두면 모닥불 위에 소나무가 자라는 일이 없다.
+// PlaceForest 는 m_NearPath 가 선 칸을 건너뛴다. 마을을 길과 같은 취급으로
+// 표시해 두면 광장 한복판에 소나무가 자라지 않는다.
 void World::ClearArea(float cx, float cy, float radius)
 {
 	int x0 = (int)(cx - radius), x1 = (int)(cx + radius);
@@ -323,7 +271,7 @@ void World::ClearArea(float cx, float cy, float radius)
 		if (dx * dx + dy * dy > radius * radius)
 			continue;
 
-		// 물가는 건드리지 않는다. 늪 오두막이 호수를 메우면 곤란하다.
+		// 물가는 건드리지 않는다. 어촌이 호수를 메우면 곤란하다.
 		if (m_Tiles[y][x] == TILE_WATER || m_Tiles[y][x] == TILE_SHALLOW)
 			continue;
 
@@ -331,116 +279,229 @@ void World::ClearArea(float cx, float cy, float radius)
 	}
 }
 
-// 마을 바깥의 세력별 근거지 (STORY.md §2-3, §2-5-1).
+// 마을 하나를 세운다.
 //
-// 각 거점은 "누가 사는가"가 배치로 읽혀야 한다 — 산적은 울타리 없이 불만 피우고,
-// 수도회는 줄을 맞춰 세우고, 성가대는 무너진 사당에 숨는다.
+// 다섯 마을이 같은 코드로 서지만 같아 보이면 안 된다. 집은 광장을 둘러싸고
+// 고르게 놓되 각도와 거리를 흔들고, **성격(style)이 랜드마크를 정한다** —
+// 그게 멀리서도 "여기가 어디인지" 알아보게 하는 유일한 단서다.
+void World::PlaceVillageAt(float cx, float cy, int style)
+{
+	ClearArea(cx, cy, VILLAGE_RADIUS);
+
+	// ── 광장 ──
+	if (style == VS_FORT)
+		Add(OBJ_CAMPFIRE, cx, cy, 0.7f, 0.7f, 50.0f, 44.0f, true);
+	else
+		Add(OBJ_WELL, cx, cy, 0.8f, 0.8f, 54.0f, 50.0f, true);
+
+	// ── 집 ──
+	// 광장을 둘러싸는 고리. 각도를 고르게 나눈 뒤 흔들어 격자 티를 없앤다.
+	int houses = (style == VS_SHRINE) ? 6 : 8;
+
+	for (int i = 0; i < houses; ++i)
+	{
+		float a = (float)i / (float)houses * 6.2832f + Rand01() * 0.45f;
+		float r = 8.5f + Rand01() * 4.0f;
+
+		float hx = cx + cosf(a) * r;
+		float hy = cy + sinf(a) * r;
+
+		float scale = 0.9f + Rand01() * 0.3f;
+
+		Add(OBJ_HOUSE, hx, hy, 1.6f, 1.6f, 118.0f * scale, 102.0f * scale, true);
+	}
+
+	// ── 성격이 드러나는 자리 ──
+	switch (style)
+	{
+
+	case VS_FARM:
+	{
+		// 여관과 밭. 울타리에는 길이 들어오는 쪽으로 문을 낸다.
+		Add(OBJ_INN, cx - 6.0f, cy - 7.0f, 2.1f, 2.1f, 168.0f, 136.0f, true);
+
+		const float fx0 = cx + 5.0f, fx1 = cx + 14.0f;
+		const float fy0 = cy + 5.0f, fy1 = cy + 13.0f;
+
+		for (float x = fx0; x <= fx1; x += 1.0f)
+		{
+			bool gate = (x > cx + 8.5f && x < cx + 10.5f);
+
+			if (!gate)
+				Add(OBJ_FENCE, x, fy0, 0.45f, 0.35f, 30.0f, 26.0f, true);
+
+			Add(OBJ_FENCE, x, fy1, 0.45f, 0.35f, 30.0f, 26.0f, true);
+		}
+
+		for (float y = fy0 + 1.0f; y < fy1; y += 1.0f)
+		{
+			Add(OBJ_FENCE, fx0, y, 0.35f, 0.45f, 30.0f, 26.0f, true);
+			Add(OBJ_FENCE, fx1, y, 0.35f, 0.45f, 30.0f, 26.0f, true);
+		}
+
+		Add(OBJ_STUMP, cx + 12.0f, cy - 4.0f, 0.4f, 0.4f, 34.0f, 22.0f, true);
+
+		break;
+	}
+
+	case VS_MINE:
+	{
+		// 파낸 돌이 쌓여 있고, 쓰다 버린 궤짝이 널려 있다.
+		for (int i = 0; i < 7; ++i)
+		{
+			float a = Rand01() * 6.2832f;
+			float r = 6.0f + Rand01() * 9.0f;
+
+			Add(OBJ_ROCK, cx + cosf(a) * r, cy + sinf(a) * r,
+			    0.4f, 0.35f, 34.0f + Rand01() * 14.0f, 22.0f, true);
+		}
+
+		for (int i = 0; i < 5; ++i)
+		{
+			float a = Rand01() * 6.2832f;
+			float r = 4.0f + Rand01() * 7.0f;
+
+			Add(OBJ_CRATE, cx + cosf(a) * r, cy + sinf(a) * r,
+			    0.4f, 0.4f, 30.0f, 26.0f, true);
+		}
+
+		break;
+	}
+
+	case VS_SHORE:
+	{
+		// 호수를 향해 짐이 쌓여 있다. 배는 없지만 있던 자리는 보인다.
+		float ax = LAKE_X - cx;
+		float ay = LAKE_Y - cy;
+		float al = sqrtf(ax * ax + ay * ay);
+
+		if (al > 0.01f) { ax /= al; ay /= al; }
+
+		for (int i = 0; i < 5; ++i)
+		{
+			float t = 6.0f + (float)i * 2.1f;
+			float s = (Rand01() - 0.5f) * 7.0f;
+
+			Add(OBJ_CRATE, cx + ax * t - ay * s, cy + ay * t + ax * s,
+			    0.4f, 0.4f, 30.0f, 26.0f, true);
+		}
+
+		Add(OBJ_ROCK, cx + ax * 13.0f + ay * 5.0f, cy + ay * 13.0f - ax * 5.0f,
+		    0.4f, 0.35f, 38.0f, 24.0f, true);
+
+		break;
+	}
+
+	case VS_SHRINE:
+	{
+		// 예배당과 비석. 등불은 두지 않는다 — 이 마을은 어둡다.
+		Add(OBJ_CHAPEL, cx, cy - 8.0f, 1.9f, 1.9f, 140.0f, 158.0f, true);
+		Add(OBJ_SIGIL,  cx, cy + 5.5f, 0.5f, 0.5f,  48.0f,  58.0f, true);
+
+		for (int i = 0; i < 5; ++i)
+		{
+			float a = (float)i / 5.0f * 6.2832f;
+
+			Add(OBJ_PINE, cx + cosf(a) * 14.0f, cy + sinf(a) * 14.0f,
+			    0.4f, 0.4f, 50.0f, 110.0f, true);
+		}
+
+		break;
+	}
+
+	case VS_FORT:
+	default:
+	{
+		// 줄 맞춘 울타리와 게시판. 질서가 배치로 보이게.
+		Add(OBJ_BOARD, cx + 3.0f, cy - 3.2f, 0.5f, 0.4f, 48.0f, 56.0f, true);
+
+		for (int i = 0; i < 4; ++i)
+		{
+			float ox = -3.0f + (float)i * 2.0f;
+
+			Add(OBJ_CRATE, cx + ox, cy + 3.6f, 0.4f, 0.4f, 30.0f, 26.0f, true);
+		}
+
+		// 바깥 울타리 — 길이 들어오는 쪽만 비운다.
+		for (int i = 0; i < 40; ++i)
+		{
+			float a = (float)i / 40.0f * 6.2832f;
+
+			// 마을 중심에서 바깥(맵 중심 반대쪽)으로 난 길목은 비운다.
+			float toward = atan2f(LAKE_Y - cy, LAKE_X - cx);
+			float diff   = fabsf(a - toward);
+
+			if (diff > 3.1416f)
+				diff = 6.2832f - diff;
+
+			if (diff < 0.35f)
+				continue;
+
+			Add(OBJ_FENCE, cx + cosf(a) * 15.0f, cy + sinf(a) * 15.0f,
+			    0.4f, 0.4f, 30.0f, 26.0f, true);
+		}
+
+		break;
+	}
+
+	}
+
+	// ── 등불과 자잘한 것들 ──
+	if (style != VS_SHRINE)
+	{
+		for (int i = 0; i < 3; ++i)
+		{
+			float a = Rand01() * 6.2832f;
+			float r = 4.0f + Rand01() * 3.0f;
+
+			Add(OBJ_LANTERN, cx + cosf(a) * r, cy + sinf(a) * r,
+			    0.35f, 0.35f, 26.0f, 62.0f, true);
+		}
+	}
+
+	for (int i = 0; i < 4; ++i)
+	{
+		float a = Rand01() * 6.2832f;
+		float r = 10.0f + Rand01() * 6.0f;
+
+		if (Rand01() > 0.45f)
+		{
+			Add(OBJ_TREE, cx + cosf(a) * r, cy + sinf(a) * r,
+			    0.4f, 0.4f, 50.0f, 100.0f, true);
+		}
+		else
+		{
+			Add(OBJ_BUSH, cx + cosf(a) * r, cy + sinf(a) * r,
+			    0.4f, 0.4f, 36.0f, 28.0f, true);
+		}
+	}
+}
+
+// 길목의 산적 야영지.
+//
+// 마을 안이 아니라 마을과 마을 **사이**에 둔다. 여행하는 NPC 와 플레이어가
+// 지나는 자리라, 가만히 있어도 사건이 난다.
 void World::PlaceOutposts()
 {
-	// ── 까마귀발 산적단 야영지 ──
-	// 훔쳐 온 것들이 아무렇게나 쌓여 있다. 울타리는 반쪽뿐이다.
+	for (int i = 0; i < BANDIT_CAMP_COUNT; ++i)
 	{
-		const float cx = CAMP_BANDIT_X, cy = CAMP_BANDIT_Y;
+		const float cx = BANDIT_CAMPS[i].x;
+		const float cy = BANDIT_CAMPS[i].y;
 
 		ClearArea(cx, cy, 9.0f);
 
 		Add(OBJ_CAMPFIRE, cx, cy, 0.7f, 0.7f, 50.0f, 44.0f, true);
 
 		Add(OBJ_CRATE, cx - 3.2f, cy - 2.0f, 0.4f, 0.4f, 34.0f, 30.0f, true);
-		Add(OBJ_CRATE, cx - 2.4f, cy + 2.8f, 0.4f, 0.4f, 30.0f, 26.0f, true);
 		Add(OBJ_CRATE, cx + 3.6f, cy + 1.2f, 0.4f, 0.4f, 32.0f, 28.0f, true);
-		Add(OBJ_CRATE, cx + 1.0f, cy - 3.6f, 0.4f, 0.4f, 28.0f, 24.0f, true);
-
 		Add(OBJ_STUMP, cx - 4.6f, cy + 0.4f, 0.4f, 0.4f, 36.0f, 24.0f, true);
 		Add(OBJ_STUMP, cx + 4.8f, cy - 1.6f, 0.4f, 0.4f, 34.0f, 22.0f, true);
 
-		// 반쪽짜리 방책 — 북쪽만 막았다
+		// 반쪽짜리 방책 — 한쪽만 막았다
 		for (float x = cx - 5.0f; x <= cx + 5.0f; x += 1.0f)
 			Add(OBJ_FENCE, x, cy - 6.0f, 0.45f, 0.35f, 30.0f, 26.0f, true);
 
 		Add(OBJ_ROCK, cx - 7.0f, cy + 5.0f, 0.4f, 0.35f, 40.0f, 26.0f, true);
-		Add(OBJ_ROCK, cx + 6.4f, cy + 4.2f, 0.4f, 0.35f, 36.0f, 22.0f, true);
-	}
-
-	// ── 침묵의 수도회 순찰 야영지 ──
-	// 천막 대신 상자를 줄 맞춰 세우고, 게시판을 걸었다. 질서가 보이게.
-	{
-		const float cx = CAMP_SILENCE_X, cy = CAMP_SILENCE_Y;
-
-		ClearArea(cx, cy, 8.0f);
-
-		Add(OBJ_CAMPFIRE, cx, cy, 0.7f, 0.7f, 46.0f, 40.0f, true);
-		Add(OBJ_BOARD,    cx + 2.6f, cy - 3.0f, 0.5f, 0.4f, 48.0f, 56.0f, true);
-
-		for (int i = 0; i < 4; ++i)
-		{
-			float ox = -3.0f + (float)i * 2.0f;
-
-			Add(OBJ_CRATE, cx + ox, cy + 3.4f, 0.4f, 0.4f, 30.0f, 26.0f, true);
-		}
-
-		Add(OBJ_LANTERN, cx - 4.4f, cy - 1.0f, 0.35f, 0.35f, 26.0f, 62.0f, true);
-		Add(OBJ_LANTERN, cx + 4.4f, cy - 1.0f, 0.35f, 0.35f, 26.0f, 62.0f, true);
-
-		for (float y = cy - 5.0f; y <= cy + 5.0f; y += 1.0f)
-		{
-			Add(OBJ_FENCE, cx - 6.0f, y, 0.35f, 0.45f, 30.0f, 26.0f, true);
-			Add(OBJ_FENCE, cx + 6.0f, y, 0.35f, 0.45f, 30.0f, 26.0f, true);
-		}
-	}
-
-	// ── 성가대 은신처 ──
-	// 숲에 파묻힌 폐사당. 비석이 하나 서 있고 등불은 없다.
-	{
-		const float cx = SHRINE_CHOIR_X, cy = SHRINE_CHOIR_Y;
-
-		ClearArea(cx, cy, 8.0f);
-
-		Add(OBJ_CHAPEL, cx, cy - 1.0f, 1.9f, 1.9f, 140.0f, 158.0f, true);
-		Add(OBJ_SIGIL,  cx, cy + 3.4f, 0.5f, 0.5f,  48.0f,  58.0f, true);
-
-		Add(OBJ_ROCK, cx - 4.0f, cy + 2.6f, 0.4f, 0.35f, 38.0f, 24.0f, true);
-		Add(OBJ_ROCK, cx + 4.2f, cy + 3.0f, 0.4f, 0.35f, 34.0f, 22.0f, true);
-
-		Add(OBJ_PINE, cx - 6.0f, cy - 4.0f, 0.4f, 0.4f, 52.0f, 116.0f, true);
-		Add(OBJ_PINE, cx + 6.2f, cy - 3.4f, 0.4f, 0.4f, 50.0f, 110.0f, true);
-		Add(OBJ_PINE, cx - 5.4f, cy + 5.6f, 0.4f, 0.4f, 48.0f, 104.0f, true);
-	}
-
-	// ── 외딴 농가 ──
-	{
-		const float cx = FARM_OUT_X, cy = FARM_OUT_Y;
-
-		ClearArea(cx, cy, 9.0f);
-
-		Add(OBJ_HOUSE, cx, cy, 1.6f, 1.6f, 120.0f, 104.0f, true);
-		Add(OBJ_WELL,  cx + 3.6f, cy + 2.6f, 0.8f, 0.8f, 54.0f, 50.0f, true);
-
-		Add(OBJ_CRATE, cx - 3.0f, cy + 2.4f, 0.4f, 0.4f, 32.0f, 28.0f, true);
-		Add(OBJ_STUMP, cx + 4.6f, cy - 2.2f, 0.4f, 0.4f, 34.0f, 22.0f, true);
-
-		for (float x = cx - 5.0f; x <= cx + 5.0f; x += 1.0f)
-		{
-			bool gate = (x > cx - 1.5f && x < cx + 1.5f);
-
-			if (!gate)
-				Add(OBJ_FENCE, x, cy + 6.0f, 0.45f, 0.35f, 30.0f, 26.0f, true);
-		}
-	}
-
-	// ── 늪 초입의 오두막 ──
-	// 약초꾼은 어느 편도 아니다. 그래서 아무도 지켜 주지 않는 자리에 산다.
-	{
-		const float cx = MARSH_X, cy = MARSH_Y;
-
-		ClearArea(cx, cy, 7.0f);
-
-		Add(OBJ_HOUSE, cx, cy, 1.5f, 1.5f, 108.0f, 94.0f, true);
-
-		Add(OBJ_STUMP, cx - 3.4f, cy + 2.4f, 0.4f, 0.4f, 34.0f, 22.0f, true);
-		Add(OBJ_ROCK,  cx + 3.6f, cy + 1.8f, 0.4f, 0.35f, 36.0f, 22.0f, true);
-		Add(OBJ_BUSH,  cx - 2.6f, cy - 3.0f, 0.4f, 0.4f, 38.0f, 30.0f, true);
-		Add(OBJ_BUSH,  cx + 2.8f, cy - 2.6f, 0.4f, 0.4f, 36.0f, 28.0f, true);
 	}
 }
 
@@ -450,10 +511,10 @@ void World::PlaceShore()
 	Add(OBJ_SIGIL, SIGIL_X, SIGIL_Y, 0.5f, 0.5f, 48.0f, 58.0f, true);
 
 	// 어부가 두고 간 것들
-	Add(OBJ_CRATE, 60.4f, 64.0f, 0.4f, 0.4f,  32.0f, 28.0f, true);
-	Add(OBJ_CRATE, 65.6f, 69.0f, 0.4f, 0.4f,  30.0f, 26.0f, true);
-	Add(OBJ_ROCK,  59.0f, 69.5f, 0.4f, 0.35f, 36.0f, 22.0f, true);
-	Add(OBJ_ROCK,  66.5f, 64.5f, 0.4f, 0.35f, 32.0f, 20.0f, true);
+	Add(OBJ_CRATE, SHORE_X - 2.4f, SHORE_Y - 2.6f, 0.4f, 0.4f,  32.0f, 28.0f, true);
+	Add(OBJ_CRATE, SHORE_X + 3.2f, SHORE_Y + 2.4f, 0.4f, 0.4f,  30.0f, 26.0f, true);
+	Add(OBJ_ROCK,  SHORE_X - 3.8f, SHORE_Y + 3.0f, 0.4f, 0.35f, 36.0f, 22.0f, true);
+	Add(OBJ_ROCK,  SHORE_X + 4.1f, SHORE_Y - 1.9f, 0.4f, 0.35f, 32.0f, 20.0f, true);
 
 	// 얕은 물 가장자리의 갈대 — 통행은 막지 않는다
 	for (int y = 0; y < MAP_H; ++y)
@@ -486,8 +547,18 @@ void World::PlaceForest()
 		float fx = (float)x + 0.5f;
 		float fy = (float)y + 0.5f;
 
-		// 마을과 밭은 비워 둔다.
-		if (fx > TOWN_X0 && fx < TOWN_X1 && fy > TOWN_Y0 && fy < TOWN_Y1)
+		// 마을 반경 안에는 숲을 들이지 않는다.
+		bool inTown = false;
+
+		for (int v = 0; v < VILLAGE_COUNT && !inTown; ++v)
+		{
+			float vx = fx - VILLAGES[v].x;
+			float vy = fy - VILLAGES[v].y;
+
+			inTown = (vx * vx + vy * vy) < (VILLAGE_RADIUS * VILLAGE_RADIUS);
+		}
+
+		if (inTown)
 			continue;
 
 		// 가장자리로 갈수록 빽빽해지는 숲 띠

@@ -20,6 +20,40 @@ namespace
 
 	float Clamp01(float v) { return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v); }
 
+	// 여기서 가장 가까운 마을. 산적은 그리로 내려가고 상인은 그걸 피해 다른 곳으로 간다.
+	int NearestVillage(float x, float y)
+	{
+		int   best  = 0;
+		float bestD = 1e9f;
+
+		for (int i = 0; i < VILLAGE_COUNT; ++i)
+		{
+			float dx = x - VILLAGES[i].x;
+			float dy = y - VILLAGES[i].y;
+			float d2 = dx * dx + dy * dy;
+
+			if (d2 < bestD)
+			{
+				bestD = d2;
+				best  = i;
+			}
+		}
+
+		return best;
+	}
+
+	// 사건 기록용 이름. 몬스터는 개체 이름이 없으니 종류로 적는다.
+	const wchar_t* MonsterLabel(int kind)
+	{
+		switch (kind)
+		{
+		case 1:  return L"스피터";
+		case 2:  return L"초커";
+
+		default: return L"슬라임";
+		}
+	}
+
 	// 액터의 월드 좌표를 화면 좌표로 옮긴다. 구체 액터마다 반복되는 계산이라 묶어 둔다.
 	void ToScreen(const Actor& a, const RenderContext& ctx, float& sx, float& sy)
 	{
@@ -263,8 +297,13 @@ void PlayerActor::DoAttack(const UpdateContext& ctx)
 			++kills;
 	}
 
-	// 산적처럼 파티와 적대하는 NPC 도 벤다. 주민은 여기서 걸러진다 —
+	// 적대하는 NPC 를 벤다. 평소에는 주민이 여기서 걸러진다 —
 	// 적대 판정은 세력이 하고, 칼은 그 결과만 따른다.
+	//
+	// Shift 를 쥐고 휘두르면 그 걸름을 끈다. 누구든 벤다.
+	// 실수로 주민을 베는 일이 없도록 일부러 두 손을 쓰게 했다.
+	bool rampage = Input::Shift();
+
 	ctx.scene->QueryNear(WorldX(), WorldY(), ATTACK_REACH, ACTOR_NPC, hits);
 
 	for (size_t i = 0; i < hits.size(); ++i)
@@ -276,7 +315,9 @@ void PlayerActor::DoAttack(const UpdateContext& ctx)
 
 		int theirFaction = (n->covertCultist && !n->revealed) ? (int)FC_NONE : n->Faction();
 
-		if (!FactionHostile(FC_PARTY, theirFaction))
+		bool hostile = FactionHostile(FC_PARTY, theirFaction);
+
+		if (!hostile && !rampage)
 			continue;
 
 		float dx = n->WorldX() - WorldX();
@@ -291,12 +332,18 @@ void PlayerActor::DoAttack(const UpdateContext& ctx)
 
 		int damage = ctx.stats->attack + (int)(ctx.time * 13.0f) % 4;
 
-		if (n->TakeHit(damage, WorldX(), WorldY(), ctx))
+		// 적이 아닌 자를 벤 것은 처치가 아니라 살인이다. 기록도 파급도 다르다.
+		int kind = hostile ? EV_PLAYER_KILL : EV_MURDER;
+
+		if (n->TakeHit(damage, WorldX(), WorldY(), ctx, L"플레이어", kind))
 			++kills;
+
+		if (!hostile)
+			outlaw = true;
 	}
 }
 
-void PlayerActor::Hurt(int amount, const UpdateContext& ctx)
+void PlayerActor::Hurt(int amount, const UpdateContext& ctx, const wchar_t* attacker)
 {
 	if (ctx.stats == 0)
 		return;
@@ -314,6 +361,10 @@ void PlayerActor::Hurt(int amount, const UpdateContext& ctx)
 
 	// 쓰러지면 입구에서 절반만 회복한 채로 다시 선다.
 	ctx.stats->hp = ctx.stats->maxHp / 2;
+
+	// 플레이어가 쓰러진 것은 마을의 공포와 무관하다 — 아무도 보지 못했다.
+	if (ctx.hidden != 0)
+		EventLog::Push(ctx.time, EV_PLAYER_DOWN, 0, attacker, L"플레이어", x, y, *ctx.hidden);
 
 	if (ctx.world != 0)
 	{
@@ -355,10 +406,32 @@ NpcActor::NpcActor(const wchar_t* name, int dialogueSet, int witnessId, int look
 	cullPad = 120.0f;
 }
 
+bool NpcActor::KnowsRumor(unsigned int id) const
+{
+	for (int i = 0; i < RUMOR_CAP; ++i)
+		if (rumor[i] == id)
+			return true;
+
+	return false;
+}
+
+// 가장 오래된 것을 밀어내고 새것을 앞에 넣는다.
+// 사람은 들은 지 오래된 이야기부터 잊는다.
+void NpcActor::LearnRumor(unsigned int id)
+{
+	if (id == 0 || KnowsRumor(id))
+		return;
+
+	for (int i = RUMOR_CAP - 1; i > 0; --i)
+		rumor[i] = rumor[i - 1];
+
+	rumor[0] = id;
+}
+
 void NpcActor::SetHome(float hx, float hy)
 {
-	x = m_HomeX = m_TargetX = hx;
-	y = m_HomeY = m_TargetY = hy;
+	x = m_HomeX = m_TargetX = m_CampX = hx;
+	y = m_HomeY = m_TargetY = m_CampY = hy;
 }
 
 // 원형이 중앙값을 주고 시드가 개체차를 만든다 (STORY.md §2-5-1).
@@ -446,7 +519,10 @@ void NpcActor::Retarget(const UpdateContext& ctx)
 
 		if (kind == ACTOR_PLAYER)
 		{
-			theirFaction = FC_PARTY;
+			// 사람을 벤 플레이어는 더 이상 이웃이 아니다. 자경단은 쫓고
+			// 겁 많은 주민은 달아난다 — 그 판단은 아래 공식이 한다.
+			theirFaction = (ctx.player != 0 && ctx.player->outlaw) ? (int)FC_BANDIT
+			                                                       : (int)FC_PARTY;
 		}
 		else if (kind == ACTOR_MONSTER)
 		{
@@ -519,7 +595,17 @@ void NpcActor::Retarget(const UpdateContext& ctx)
 	m_StateTimer = 0.0f;
 }
 
-bool NpcActor::TakeHit(int amount, float fromX, float fromY, const UpdateContext& ctx)
+void NpcActor::ForgetActor(const Actor* gone)
+{
+	if (m_Threat != gone)
+		return;
+
+	m_Threat = 0;
+	m_State  = AG_CALM;
+}
+
+bool NpcActor::TakeHit(int amount, float fromX, float fromY, const UpdateContext& ctx,
+                       const wchar_t* attacker, int eventKind)
 {
 	if (m_DeathTimer > 0.0f || !alive)
 		return false;
@@ -553,12 +639,8 @@ bool NpcActor::TakeHit(int amount, float fromX, float fromY, const UpdateContext
 	// 지워진 자의 죽음은 아무 파문도 남기지 않는다 (R6). 기억되지 않으니까.
 	if (ctx.hidden != 0 && !isErased)
 	{
-		ctx.hidden->fear += 8;
-
-		if (ctx.hidden->fear > 100)
-			ctx.hidden->fear = 100;
-
-		// 신도가 줄면 교단 세력도 준다 (§13-2).
+		// 신도가 줄면 교단 세력도 준다 (§13-2). 세력은 소문과 무관하게 즉시 반영된다 —
+		// 머릿수가 줄어든 것은 아무도 몰라도 사실이기 때문이다.
 		if (m_Faction == FC_CHOIR)
 		{
 			ctx.hidden->choir -= 3;
@@ -566,6 +648,13 @@ bool NpcActor::TakeHit(int amount, float fromX, float fromY, const UpdateContext
 			if (ctx.hidden->choir < 0)
 				ctx.hidden->choir = 0;
 		}
+
+		// 공포도는 여기서 올리지 않는다. 사건은 소문이 되어 사람을 타고 퍼지고,
+		// 닿은 마을에서만 오른다 (§14-6). 마을 한복판의 살인은 산적의 습격보다
+		// 깊게 남는다 — "누가 죽었다" 가 아니라 "누구든 죽을 수 있다" 가 되기 때문이다.
+		int weight = (eventKind == EV_MURDER) ? 16 : 8;
+
+		EventLog::Push(ctx.time, eventKind, weight, attacker, m_Name, x, y, *ctx.hidden);
 	}
 
 	return true;
@@ -639,6 +728,68 @@ void NpcActor::Update(float dt, const UpdateContext& ctx)
 	// ── 일상 — 집 주변을 배회한다 ──
 	case AG_CALM:
 	{
+		// 산적은 한곳에 머물지 않는다. 야영지와 사람 사는 쪽을 오간다.
+		// 공포도가 높을수록 더 깊이 내려온다 — 마을이 움츠러든 만큼 대담해진다.
+		if (m_Archetype == AT_BANDIT)
+		{
+			m_RaidTimer -= dt;
+
+			if (m_RaidTimer <= 0.0f)
+			{
+				m_Raiding = !m_Raiding;
+
+				if (m_Raiding)
+				{
+					float boldness = 0.35f;
+
+					if (ctx.hidden != 0)
+						boldness += (float)ctx.hidden->FearMax() * 0.005f;
+
+					// 야영지에서 가장 가까운 마을 쪽으로 내려간다.
+					const VillageDef& v = VILLAGES[NearestVillage(m_CampX, m_CampY)];
+
+					m_HomeX = m_CampX + (v.x - m_CampX) * boldness;
+					m_HomeY = m_CampY + (v.y - m_CampY) * boldness;
+
+					m_RaidTimer = 45.0f + Wobble(m_Seed, ctx.time, 5) * 5.0f;
+				}
+				else
+				{
+					m_HomeX = m_CampX;
+					m_HomeY = m_CampY;
+
+					m_RaidTimer = 25.0f + Wobble(m_Seed, ctx.time, 9) * 5.0f;
+				}
+
+				// 새 목적지를 바로 뽑게 한다.
+				m_WaitTimer = 0.0f;
+			}
+		}
+
+		// 상인은 마을 사이를 오간다. 소문이 건너 마을로 넘어가는 유일한 길이다 (§14-6).
+		//
+		// 걸어서 옮긴다 — 도착할 때까지 저쪽 마을은 아무것도 모른다.
+		// 이웃 마을까지 90타일 남짓이라 한 번 건너는 데 20초쯤 걸린다.
+		if (m_Archetype == AT_MERCHANT && homeVillage >= 0)
+		{
+			m_TravelTimer -= dt;
+
+			if (m_TravelTimer <= 0.0f)
+			{
+				int step = 1 + (int)(Wobble(m_Seed, ctx.time, 17) * 0.6f) % (VILLAGE_COUNT - 1);
+				int dest = (homeVillage + step) % VILLAGE_COUNT;
+
+				m_HomeX = VILLAGES[dest].x + Wobble(m_Seed, ctx.time, 19) - 3.0f;
+				m_HomeY = VILLAGES[dest].y + Wobble(m_Seed, ctx.time, 23) - 3.0f;
+
+				homeVillage = dest;
+
+				// 도착해서 한참 머물다가 다시 떠난다.
+				m_TravelTimer = 45.0f + Wobble(m_Seed, ctx.time, 29) * 6.0f;
+				m_WaitTimer   = 0.0f;
+			}
+		}
+
 		m_WaitTimer -= dt;
 
 		if (m_WaitTimer <= 0.0f)
@@ -750,13 +901,13 @@ void NpcActor::Update(float dt, const UpdateContext& ctx)
 
 			if (m_Threat->Kind() == ACTOR_PLAYER && ctx.player != 0)
 			{
-				ctx.player->Hurt(damage, ctx);
+				ctx.player->Hurt(damage, ctx, m_Name);
 			}
 			else if (m_Threat->Kind() == ACTOR_NPC)
 			{
 				NpcActor* victim = (NpcActor*)m_Threat;
 
-				if (victim->TakeHit(damage, x, y, ctx))
+				if (victim->TakeHit(damage, x, y, ctx, m_Name, EV_KILL))
 					m_Threat = 0;
 			}
 		}
@@ -1059,7 +1210,7 @@ void MonsterActor::Update(float dt, const UpdateContext& ctx)
 		}
 		else if (m_AttackCd <= 0.0f && ctx.player != 0)
 		{
-			ctx.player->Hurt(m_Attack, ctx);
+			ctx.player->Hurt(m_Attack, ctx, MonsterLabel(m_MonsterKind));
 			m_AttackCd = 1.2f;
 		}
 	}
