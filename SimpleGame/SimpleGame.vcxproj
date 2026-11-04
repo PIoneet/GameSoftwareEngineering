@@ -88,7 +88,7 @@
       <PrecompiledHeader>Use</PrecompiledHeader>
       <WarningLevel>Level3</WarningLevel>
       <Optimization>Disabled</Optimization>
-      <PreprocessorDefinitions>WIN32;_DEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>WIN32;_DEBUG;_CONSOLE;_GLFW_WIN32;GLEW_STATIC;_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <SDLCheck>true</SDLCheck>
       <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
     </ClCompile>
@@ -96,20 +96,15 @@
       <SubSystem>Console</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
       <AdditionalLibraryDirectories>.\Dependencies;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
-      <AdditionalDependencies>kernel32.lib;user32.lib;gdi32.lib;winspool.lib;comdlg32.lib;advapi32.lib;shell32.lib;ole32.lib;oleaut32.lib;uuid.lib;odbc32.lib;odbccp32.lib;%(AdditionalDependencies);opengl32.lib;freeglut.lib;glew32.lib;</AdditionalDependencies>
+      <AdditionalDependencies>kernel32.lib;user32.lib;gdi32.lib;winspool.lib;comdlg32.lib;advapi32.lib;shell32.lib;ole32.lib;oleaut32.lib;uuid.lib;odbc32.lib;odbccp32.lib;%(AdditionalDependencies);opengl32.lib;glew32s.lib;</AdditionalDependencies>
     </Link>
-    <PostBuildEvent>
-      <Message>런타임 DLL 을 실행 파일 옆으로 복사</Message>
-      <Command>if "$(Platform)"=="x64" (if exist "$(ProjectDir)Dependencies\x64\freeglut.dll" xcopy /Y /D "$(ProjectDir)Dependencies\x64\freeglut.dll" "$(OutDir)") else (if exist "$(ProjectDir)Dependencies\freeglut.dll" xcopy /Y /D "$(ProjectDir)Dependencies\freeglut.dll" "$(OutDir)")
-if "$(Platform)"=="x64" (if exist "$(ProjectDir)Dependencies\x64\glew32.dll" xcopy /Y /D "$(ProjectDir)Dependencies\x64\glew32.dll" "$(OutDir)") else (if exist "$(ProjectDir)Dependencies\glew32.dll" xcopy /Y /D "$(ProjectDir)Dependencies\glew32.dll" "$(OutDir)")</Command>
-    </PostBuildEvent>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
     <ClCompile>
       <PrecompiledHeader>Use</PrecompiledHeader>
       <WarningLevel>Level3</WarningLevel>
       <Optimization>Disabled</Optimization>
-      <PreprocessorDefinitions>_DEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>_DEBUG;_CONSOLE;_GLFW_WIN32;GLEW_STATIC;_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <SDLCheck>true</SDLCheck>
       <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
     </ClCompile>
@@ -117,13 +112,8 @@ if "$(Platform)"=="x64" (if exist "$(ProjectDir)Dependencies\x64\glew32.dll" xco
       <SubSystem>Console</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
       <AdditionalLibraryDirectories>.\Dependencies\x64;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
-      <AdditionalDependencies>kernel32.lib;user32.lib;gdi32.lib;winspool.lib;comdlg32.lib;advapi32.lib;shell32.lib;ole32.lib;oleaut32.lib;uuid.lib;odbc32.lib;odbccp32.lib;%(AdditionalDependencies);opengl32.lib;freeglut.lib;glew32.lib;</AdditionalDependencies>
+      <AdditionalDependencies>kernel32.lib;user32.lib;gdi32.lib;winspool.lib;comdlg32.lib;advapi32.lib;shell32.lib;ole32.lib;oleaut32.lib;uuid.lib;odbc32.lib;odbccp32.lib;%(AdditionalDependencies);opengl32.lib;glew32s.lib;</AdditionalDependencies>
     </Link>
-    <PostBuildEvent>
-      <Message>런타임 DLL 을 실행 파일 옆으로 복사</Message>
-      <Command>if "$(Platform)"=="x64" (if exist "$(ProjectDir)Dependencies\x64\freeglut.dll" xcopy /Y /D "$(ProjectDir)Dependencies\x64\freeglut.dll" "$(OutDir)") else (if exist "$(ProjectDir)Dependencies\freeglut.dll" xcopy /Y /D "$(ProjectDir)Dependencies\freeglut.dll" "$(OutDir)")
-if "$(Platform)"=="x64" (if exist "$(ProjectDir)Dependencies\x64\glew32.dll" xcopy /Y /D "$(ProjectDir)Dependencies\x64\glew32.dll" "$(OutDir)") else (if exist "$(ProjectDir)Dependencies\glew32.dll" xcopy /Y /D "$(ProjectDir)Dependencies\glew32.dll" "$(OutDir)")</Command>
-    </PostBuildEvent>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">
     <ClCompile>
@@ -132,7 +122,7 @@ if "$(Platform)"=="x64" (if exist "$(ProjectDir)Dependencies\x64\glew32.dll" xco
       <Optimization>MaxSpeed</Optimization>
       <FunctionLevelLinking>true</FunctionLevelLinking>
       <IntrinsicFunctions>true</IntrinsicFunctions>
-      <PreprocessorDefinitions>WIN32;NDEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>WIN32;NDEBUG;_CONSOLE;_GLFW_WIN32;GLEW_STATIC;_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <SDLCheck>true</SDLCheck>
       <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
     </ClCompile>
@@ -142,13 +132,8 @@ if "$(Platform)"=="x64" (if exist "$(ProjectDir)Dependencies\x64\glew32.dll" xco
       <OptimizeReferences>true</OptimizeReferences>
       <GenerateDebugInformation>true</GenerateDebugInformation>
       <AdditionalLibraryDirectories>.\Dependencies;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
-      <AdditionalDependencies>kernel32.lib;user32.lib;gdi32.lib;winspool.lib;comdlg32.lib;advapi32.lib;shell32.lib;ole32.lib;oleaut32.lib;uuid.lib;odbc32.lib;odbccp32.lib;%(AdditionalDependencies);opengl32.lib;freeglut.lib;glew32.lib;</AdditionalDependencies>
+      <AdditionalDependencies>kernel32.lib;user32.lib;gdi32.lib;winspool.lib;comdlg32.lib;advapi32.lib;shell32.lib;ole32.lib;oleaut32.lib;uuid.lib;odbc32.lib;odbccp32.lib;%(AdditionalDependencies);opengl32.lib;glew32s.lib;</AdditionalDependencies>
     </Link>
-    <PostBuildEvent>
-      <Message>런타임 DLL 을 실행 파일 옆으로 복사</Message>
-      <Command>if "$(Platform)"=="x64" (if exist "$(ProjectDir)Dependencies\x64\freeglut.dll" xcopy /Y /D "$(ProjectDir)Dependencies\x64\freeglut.dll" "$(OutDir)") else (if exist "$(ProjectDir)Dependencies\freeglut.dll" xcopy /Y /D "$(ProjectDir)Dependencies\freeglut.dll" "$(OutDir)")
-if "$(Platform)"=="x64" (if exist "$(ProjectDir)Dependencies\x64\glew32.dll" xcopy /Y /D "$(ProjectDir)Dependencies\x64\glew32.dll" "$(OutDir)") else (if exist "$(ProjectDir)Dependencies\glew32.dll" xcopy /Y /D "$(ProjectDir)Dependencies\glew32.dll" "$(OutDir)")</Command>
-    </PostBuildEvent>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
     <ClCompile>
@@ -157,7 +142,7 @@ if "$(Platform)"=="x64" (if exist "$(ProjectDir)Dependencies\x64\glew32.dll" xco
       <Optimization>MaxSpeed</Optimization>
       <FunctionLevelLinking>true</FunctionLevelLinking>
       <IntrinsicFunctions>true</IntrinsicFunctions>
-      <PreprocessorDefinitions>NDEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>NDEBUG;_CONSOLE;_GLFW_WIN32;GLEW_STATIC;_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <SDLCheck>true</SDLCheck>
       <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
     </ClCompile>
@@ -166,14 +151,9 @@ if "$(Platform)"=="x64" (if exist "$(ProjectDir)Dependencies\x64\glew32.dll" xco
       <EnableCOMDATFolding>true</EnableCOMDATFolding>
       <OptimizeReferences>true</OptimizeReferences>
       <GenerateDebugInformation>true</GenerateDebugInformation>
-      <AdditionalDependencies>kernel32.lib;user32.lib;gdi32.lib;winspool.lib;comdlg32.lib;advapi32.lib;shell32.lib;ole32.lib;oleaut32.lib;uuid.lib;odbc32.lib;odbccp32.lib;%(AdditionalDependencies);opengl32.lib;freeglut.lib;glew32.lib;</AdditionalDependencies>
+      <AdditionalDependencies>kernel32.lib;user32.lib;gdi32.lib;winspool.lib;comdlg32.lib;advapi32.lib;shell32.lib;ole32.lib;oleaut32.lib;uuid.lib;odbc32.lib;odbccp32.lib;%(AdditionalDependencies);opengl32.lib;glew32s.lib;</AdditionalDependencies>
       <AdditionalLibraryDirectories>.\Dependencies\x64;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
     </Link>
-    <PostBuildEvent>
-      <Message>런타임 DLL 을 실행 파일 옆으로 복사</Message>
-      <Command>if "$(Platform)"=="x64" (if exist "$(ProjectDir)Dependencies\x64\freeglut.dll" xcopy /Y /D "$(ProjectDir)Dependencies\x64\freeglut.dll" "$(OutDir)") else (if exist "$(ProjectDir)Dependencies\freeglut.dll" xcopy /Y /D "$(ProjectDir)Dependencies\freeglut.dll" "$(OutDir)")
-if "$(Platform)"=="x64" (if exist "$(ProjectDir)Dependencies\x64\glew32.dll" xcopy /Y /D "$(ProjectDir)Dependencies\x64\glew32.dll" "$(OutDir)") else (if exist "$(ProjectDir)Dependencies\glew32.dll" xcopy /Y /D "$(ProjectDir)Dependencies\glew32.dll" "$(OutDir)")</Command>
-    </PostBuildEvent>
   </ItemDefinitionGroup>
   <ItemGroup>
     <Text Include="ReadMe.txt" />
@@ -218,6 +198,90 @@ if "$(Platform)"=="x64" (if exist "$(ProjectDir)Dependencies\x64\glew32.dll" xco
     <ClCompile Include="SimpleGame.cpp" />
     <ClCompile Include="Stats.cpp" />
     <ClCompile Include="World.cpp" />
+    <ClCompile Include="Dependencies\glfw\src\context.c">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <ObjectFileName>$(IntDir)glfw\</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="Dependencies\glfw\src\init.c">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <ObjectFileName>$(IntDir)glfw\</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="Dependencies\glfw\src\input.c">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <ObjectFileName>$(IntDir)glfw\</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="Dependencies\glfw\src\monitor.c">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <ObjectFileName>$(IntDir)glfw\</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="Dependencies\glfw\src\platform.c">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <ObjectFileName>$(IntDir)glfw\</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="Dependencies\glfw\src\vulkan.c">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <ObjectFileName>$(IntDir)glfw\</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="Dependencies\glfw\src\window.c">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <ObjectFileName>$(IntDir)glfw\</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="Dependencies\glfw\src\egl_context.c">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <ObjectFileName>$(IntDir)glfw\</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="Dependencies\glfw\src\osmesa_context.c">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <ObjectFileName>$(IntDir)glfw\</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="Dependencies\glfw\src\wgl_context.c">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <ObjectFileName>$(IntDir)glfw\</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="Dependencies\glfw\src\null_init.c">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <ObjectFileName>$(IntDir)glfw\</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="Dependencies\glfw\src\null_joystick.c">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <ObjectFileName>$(IntDir)glfw\</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="Dependencies\glfw\src\null_monitor.c">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <ObjectFileName>$(IntDir)glfw\</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="Dependencies\glfw\src\null_window.c">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <ObjectFileName>$(IntDir)glfw\</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="Dependencies\glfw\src\win32_init.c">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <ObjectFileName>$(IntDir)glfw\</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="Dependencies\glfw\src\win32_joystick.c">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <ObjectFileName>$(IntDir)glfw\</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="Dependencies\glfw\src\win32_module.c">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <ObjectFileName>$(IntDir)glfw\</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="Dependencies\glfw\src\win32_monitor.c">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <ObjectFileName>$(IntDir)glfw\</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="Dependencies\glfw\src\win32_thread.c">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <ObjectFileName>$(IntDir)glfw\</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="Dependencies\glfw\src\win32_time.c">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <ObjectFileName>$(IntDir)glfw\</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="Dependencies\glfw\src\win32_window.c">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <ObjectFileName>$(IntDir)glfw\</ObjectFileName>
+    </ClCompile>
     <ClCompile Include="stdafx.cpp">
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">Create</PrecompiledHeader>
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">Create</PrecompiledHeader>

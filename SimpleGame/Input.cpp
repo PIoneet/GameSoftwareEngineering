@@ -24,12 +24,13 @@ void Input::Reset()
 
 void Input::OnKeyDown(unsigned char key, int mods)
 {
-	// GLUT_ACTIVE_SHIFT 는 1. freeglut 헤더를 Input 으로 끌어오지 않으려고 값만 쓴다.
+	// GLFW_MOD_SHIFT 는 1. GLFW 헤더를 Input 으로 끌어오지 않으려고 값만 쓴다.
+	// (예전 GLUT_ACTIVE_SHIFT 도 1 이라 이 코드는 그대로 살아남았다.)
 	s_Shift = (mods & 1) != 0;
 
 	unsigned char k = Normalize(key);
 
-	// glutIgnoreKeyRepeat(1) 을 걸어두었지만, 만약을 대비해
+	// 호출하는 쪽이 GLFW_REPEAT 을 버리지만, 만약을 대비해
 	// 이미 눌려 있으면 Pressed 를 다시 세우지 않는다.
 	if (!s_Held[k])
 		s_Pressed[k] = true;

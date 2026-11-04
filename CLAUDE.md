@@ -12,7 +12,7 @@
 ## 1. 프로젝트 개요
 
 - **출발점:** 수업(Game Software Engineering, KPU)에서 배포한 C++/OpenGL 베이스 프로젝트("SimpleGame")
-- **현재 코드베이스:** GLEW + FreeGLUT 기반 최소 렌더러 스켈레톤. `Renderer` 클래스가 셰이더 컴파일/VBO 생성/사각형 그리기를 담당 ([Renderer.h](SimpleGame/Renderer.h), [Renderer.cpp](SimpleGame/Renderer.cpp)), `main()`은 GLUT 콜백만 등록된 상태 ([SimpleGame.cpp](SimpleGame/SimpleGame.cpp)).
+- **현재 코드베이스:** GLEW + GLFW 기반 렌더러 (2026-11 에 FreeGLUT 에서 옮겼다). `Renderer` 클래스가 셰이더 컴파일/VBO 생성/사각형 그리기를 담당 ([Renderer.h](SimpleGame/Renderer.h), [Renderer.cpp](SimpleGame/Renderer.cpp)), `main()`은 GLUT 콜백만 등록된 상태 ([SimpleGame.cpp](SimpleGame/SimpleGame.cpp)).
 - **저장소:** `https://github.com/PIoneet/GameSoftwareEngineering.git` (master 브랜치)
 - **목표:** 이 스켈레톤을 확장해 **실시간 렌더링 기반의 오픈월드 RPG**를 제작한다.
 
@@ -81,7 +81,10 @@ UI             → 보정 위에 직접 그린다
 | `Font.h/.cpp` | GDI 로 한글 글리프를 텍스처 아틀라스에 런타임 캐싱 |
 | `Model.h/.cpp` | 파츠(사각/마름모/타원) 기반 모델 정의 + 바이너리 캐시(`models.cache`) |
 | `Stats.h/.cpp` | 플레이어 능력치, 경험치 곡선, 레벨업·포인트 분배 |
-| `World.h/.cpp` | 112×112 맵 — 마을(고정) / 폐허(랜덤 + 연결성 검증), 공간 격자 충돌 |
+| `Dependencies/glfw/` | GLFW 3.4 소스 (Win32 빌드분만) |
+| `Gltf.h/.cpp` | glTF 2.0 로더 + 최소 JSON 파서 |
+| `MeshLib.h/.cpp` | Resource 팩 메시 로드 · 오브젝트 종류와 연결 |
+| `World.h/.cpp` | 224×224 맵 — 마을(고정) / 폐허(랜덤 + 연결성 검증), 공간 격자 충돌 |
 | `Draw.h/.cpp` | 그리기 전담 — 지형 디테일, 모델 렌더링, 애니메이션 슬롯 |
 | `Game.h/.cpp` | 플레이어·NPC·짐승·퀘스트·대화·UI (마을 로직) |
 | `Level1.cpp` | 1레벨 폐허 — 전투·몬스터 AI·드롭·경험치·스탯 UI |
@@ -95,38 +98,56 @@ UI             → 보정 위에 직접 그린다
 | `Shaders/Blur.fs` | 분리형 가우시안 블러 |
 | `Shaders/Composite.fs` | 블룸 합성 + 색보정 + 비네트 + 그레인 |
 
-### 4-4. 빌드 구성 — **x64 가 정답**
+### 4-4. 빌드 구성 — **x64 가 정답, DLL 은 없다**
 
-이 프로젝트는 **x64 로 빌드한다.** 의존성은 비트수별로 나뉘어 있다.
+이 프로젝트는 **x64 로 빌드한다.** x86 도 서지만 쓰지 않는다.
 
-| 플랫폼 | 라이브러리 경로 | 비고 |
-|---|---|---|
-| x64 | `Dependencies/x64/` | freeglut.lib · glew32.lib · glew32s.lib + 런타임 DLL 2개 |
-| Win32 | `Dependencies/` | 32비트. 쓰지 않는다 |
+**창·입력은 GLFW 이고, 소스째 저장소에 들어 있다** (`SimpleGame/Dependencies/glfw/`).
+3.4 의 Win32 빌드에 필요한 21 개 `.c` 와 헤더만 추렸다(1.1 MB). 프로젝트가 같이
+컴파일하므로 **받아 둘 바이너리가 없다** — 다른 PC 에서 받아도 바로 빌드된다.
 
-- 런타임 DLL 은 빌드 후 자동으로 실행 파일 옆에 복사된다 (`.vcxproj` 의 PostBuildEvent).
-- `opengl32.lib` 는 네 구성 모두에 들어 있어야 한다. `glGenTextures` 같은 GL 1.1 함수는
-  GLEW 가 아니라 여기서 링크된다.
+| 항목 | 상태 |
+|---|---|
+| GLFW | 소스 포함, 같이 컴파일 (`_GLFW_WIN32`) |
+| GLEW | 정적 링크 (`glew32s.lib` + `GLEW_STATIC`) |
+| **런타임 DLL** | **없다.** PostBuildEvent 도 지웠다 |
 
-> **`'freeglut.lib' 입력 파일을 열 수 없습니다` 오류가 나면 플랫폼을 바꾸지 마라.**
-> `Dependencies/x64/` 안의 파일이 사라진 것이다. 원인은 거의 항상 아래 사고다.
+> **GLFW 소스를 프로젝트에 넣을 때 걸린 함정 둘 — 다시 만나면 여기를 본다.**
+>
+> 1. **오브젝트 이름 충돌.** GLFW 의 `input.c` · `monitor.c` 가 이 프로젝트의
+>    `Input.cpp` · `Monitor.cpp` 와 같은 `.obj` 로 나간다. 윈도우는 대소문자를
+>    가리지 않아 **조용히 덮어쓴다** — 증상은 "Input::Held 를 찾을 수 없음" 같은
+>    엉뚱한 링크 오류다. 각 GLFW 파일에 `<ObjectFileName>$(IntDir)glfw\</ObjectFileName>`
+>    를 줘서 떼어 놓았다.
+> 2. **덮어쓴 `.obj` 가 남는다.** 1 번을 고친 뒤에도 낡은 `Input.obj` 가 남아
+>    중복 심볼로 터졌다. `-t:Rebuild` 로 한 번 밀어야 한다.
+>
+> `*.c` 는 PCH(`stdafx.h`)를 쓰지 않으므로 전부 `PrecompiledHeader=NotUsing` 이다.
 
-**실제 사고 (2026-09-14) — 진단을 틀린 기록이므로 남겨 둔다**
+`Dependencies/` 의 `freeglut.*` 와 `glew32.dll` 은 이제 쓰지 않는다. 지우지 않고
+둔 것은 4-4 의 옛 사고(의존성 폴더가 `.gitignore` 에 삼켜져 사라진 일) 때문이다 —
+지우는 쪽이 복구보다 늘 쉽다.
 
-`.gitignore` 의 `x64/` 규칙(빌드 출력 폴더용)이 `SimpleGame/Dependencies/x64/` 까지 삼켜서,
-x64 라이브러리가 **한 번도 커밋된 적이 없었다.** 로컬에만 있다가 폴더 정리 때 함께 삭제됐다.
+**옮기면서 지킨 것 (결과가 달라지지 않게)**
 
-이때 Claude 는 "빌드 산출물이 없다 → 빌드된 적 없다 → 32비트 lib 뿐이니 x86 으로 가야 한다"
-고 단정하고, 외부에서 x64 바이너리를 받아오라고 안내했다. **전부 틀렸다.**
-사용자가 "이전에는 분명히 빌드됐다" 고 반박해 다시 확인하니, 휴지통에
-`Dependencies/x64/` 와 x64 `SimpleGame.exe` 가 그대로 남아 있었다.
+- **코어 프로파일을 요구하지 않는다.** 이 렌더러는 VAO 없이 정점 속성을 건다.
+  코어 컨텍스트에서는 드로우가 통째로 실패한다. freeglut 이 주던 호환 컨텍스트를
+  그대로 받아야 한다.
+- **`glfwSwapInterval(0)`.** freeglut 은 수직 동기를 걸지 않았다. 켜면 60 에 묶여
+  프로파일러가 쌓아 둔 200fps 대 수치와 비교가 끊긴다.
+- **시간은 밀리초 정수로 깎는다.** `glfwGetTime()` 은 초 단위 double 이라 더
+  정밀하지만, `glutGet(GLUT_ELAPSED_TIME)` 과 양자화를 맞춰야 dt 가 같게 움직인다.
+- **키 코드는 그대로 넘어간다.** `GLFW_KEY_W` 는 87 이고 `'W'` 도 87 이다. 숫자와
+  스페이스도 같아서 `Input` 은 손대지 않았다. Esc(GLFW 에서 256)만 따로 받는다.
+- **`GLFW_MOD_SHIFT` 는 1 로 `GLUT_ACTIVE_SHIFT` 와 값이 같다.** 수정키를 받는
+  코드도 그대로다.
+- **`GLFW_REPEAT` 을 버린다.** 예전 `glutIgnoreKeyRepeat(1)` 과 같은 뜻이다.
+- **reshape 은 프레임버퍼 크기를 쓴다.** GLUT 은 창 크기를 줬다. `glViewport` 와
+  FBO 가 원하는 것은 픽셀 수라 이쪽이 더 정확하고, 배율 100% 에서는 같은 값이다.
 
-교훈:
-- **"없다" 고 단정하기 전에 휴지통·백업·git 히스토리를 확인한다.**
-- 사용자가 자기 경험으로 반박하면 그쪽이 맞을 확률이 높다. 방어하지 말고 증거를 찾는다.
-- `.gitignore` 의 넓은 패턴(`x64/`, `bin/`, `obj/`)은 의도치 않은 폴더를 삼킨다.
-  의존성 폴더는 `git check-ignore -v <경로>` 로 실제 추적 여부를 확인한다.
-  현재는 `!SimpleGame/Dependencies/x64/` 로 되살려 두었다.
+**검증 (2026-11-04)** — Debug/Release x64 와 x86 빌드, 실행 후 모니터 질의로
+`fps 187.8 · 액터 10,585 · NPC 115/115 · 몬스터 102/102` 확인. `dumpbin /dependents`
+로 서드파티 DLL 이 하나도 없음을 확인했다.
 
 ### 4-5. 주의할 함정
 
