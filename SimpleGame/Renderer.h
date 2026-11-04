@@ -4,8 +4,11 @@
 #include <fstream>
 #include <iostream>
 
+#include <vector>
+
 #include "Dependencies\glew.h"
 #include "Font.h"
+#include "Gltf.h"
 
 enum TextFont
 {
@@ -40,6 +43,26 @@ public:
 	// 축 정렬 사각형. (x, y) 는 좌상단.
 	void DrawQuad(float x, float y, float w, float h,
 	              float r, float g, float b, float a = 1.0f);
+
+	// ── 3D 메시 ──
+	//
+	// glTF 메시 하나를 GPU 에 올리고 번호를 돌려준다. 실패하면 -1.
+	// 프리미티브(머티리얼이 갈리는 단위)마다 버퍼가 하나씩 생긴다.
+	int  UploadMesh(const GltfMesh& mesh, const std::vector<GltfMaterial>& materials);
+
+	// 메시를 월드 (wx, wy) 의 밑동에 세운다. h 는 띄울 높이(타일), yaw 는 라디안.
+	// 깊이 버퍼를 쓰므로 그리는 순서는 스프라이트만큼 중요하지 않다.
+	void DrawMesh(int id, float originX, float originY,
+	              float wx, float wy, float h, float yaw, float scale,
+	              float tintR, float tintG, float tintB, float lit);
+
+	// 메시 패스를 열고 닫는다. 그 사이에만 깊이 기록이 켜진다.
+	void BeginMeshPass();
+	void EndMeshPass();
+
+	// 스프라이트도 같은 깊이 버퍼를 쓴다. 안 그러면 나무 뒤의 NPC 가 나무 위에 그려진다.
+	// 월드 x + y 를 넘긴다. 음수면 깊이를 쓰지 않는다 (UI · 사후처리).
+	void SetSpriteDepth(float worldDepth);
 
 	// 중심 (cx, cy) 를 축으로 angle(라디안) 만큼 돌린 사각형.
 	// angle 이 0 이면 세로로 선다. 칼날처럼 축에 정렬되지 않는 것에 쓴다.
@@ -120,6 +143,46 @@ private:
 	GLint  m_SpriteUniColor  = -1;
 	GLint  m_SpriteUniRes    = -1;
 	GLint  m_SpriteUniRot    = -1;
+	GLint  m_SpriteUniDepth  = -1;
+
+	float  m_SpriteDepth = -1.0f;
+
+	// ── 메시 ──
+	GLuint m_MeshProg        = 0;
+	GLint  m_MeshAttribPos   = -1;
+	GLint  m_MeshAttribNrm   = -1;
+	GLint  m_MeshAttribCol   = -1;
+	GLint  m_MeshUniOrigin   = -1;
+	GLint  m_MeshUniWorld    = -1;
+	GLint  m_MeshUniYaw      = -1;
+	GLint  m_MeshUniScale    = -1;
+	GLint  m_MeshUniRes      = -1;
+	GLint  m_MeshUniTile     = -1;
+	GLint  m_MeshUniBase     = -1;
+	GLint  m_MeshUniEmissive = -1;
+	GLint  m_MeshUniTint     = -1;
+	GLint  m_MeshUniLit      = -1;
+
+	// 프리미티브 하나 = 버퍼 한 쌍 + 머티리얼 색.
+	struct MeshPrim
+	{
+		GLuint vbo = 0;
+		GLuint ibo = 0;
+		int    indexCount = 0;
+
+		float base[3]     = { 1.0f, 1.0f, 1.0f };
+		float emissive[3] = { 0.0f, 0.0f, 0.0f };
+	};
+
+	struct GpuMesh
+	{
+		std::vector<MeshPrim> prims;
+	};
+
+	std::vector<GpuMesh> m_Meshes;
+
+	// 씬 FBO 의 깊이 첨부. 메시가 생기면서 필요해졌다.
+	GLuint m_SceneDepth = 0;
 
 	// ── 텍스처 쿼드 (글리프) ──
 	GLuint m_TexProg      = 0;

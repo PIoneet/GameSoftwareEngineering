@@ -7,6 +7,7 @@
 #include "Stats.h"
 #include "Scene.h"
 #include "Actors.h"
+#include "MeshLib.h"
 
 class Renderer;
 
@@ -157,6 +158,7 @@ private:
 
 	std::vector<Sample> m_History;
 	ModelLibrary m_Models;
+	MeshLibrary  m_Meshes;
 	Scene        m_Scene;
 
 	// 자주 들여다봐야 하는 액터는 따로 붙들어 둔다.

@@ -2,6 +2,8 @@
 #include "Actors.h"
 #include "Scene.h"
 #include "Draw.h"
+#include "MeshLib.h"
+#include "Renderer.h"
 #include "Stats.h"
 #include "Input.h"
 #include "IsoMath.h"
@@ -151,10 +153,27 @@ PropActor::PropActor(const WorldObject& obj)
 
 void PropActor::Render(const RenderContext& ctx) const
 {
+	float lit = Draw::LightAt(WorldX(), WorldY(), ctx.viewX, ctx.viewY);
+
+	// 메시가 있으면 그걸 세운다. 없으면 — 건물과 모닥불, 또는 Resource 를
+	// 찾지 못했을 때 — 기존 2D 모델로 떨어진다. 리소스가 없어도 게임은 돈다.
+	int mesh = (ctx.meshes != 0) ? ctx.meshes->ForObject(m_Obj.type) : -1;
+
+	if (mesh >= 0)
+	{
+		// 같은 메시가 줄줄이 서면 격자처럼 보인다. variant 로 돌려 둔다.
+		float yaw = (float)(m_Obj.variant % 628) * 0.01f;
+
+		ctx.r->DrawMesh(mesh, ctx.originX, ctx.originY,
+		                WorldX(), WorldY(), 0.0f, yaw,
+		                ctx.meshes->ScaleForObject(m_Obj.type),
+		                1.0f, 1.0f, 1.0f, lit);
+
+		return;
+	}
+
 	float sx, sy;
 	ToScreen(*this, ctx, sx, sy);
-
-	float lit = Draw::LightAt(WorldX(), WorldY(), ctx.viewX, ctx.viewY);
 
 	Draw::Object(*ctx.r, *ctx.models, m_Obj, sx, sy, lit, ctx.time,
 	             sigilTaken, sigilHighlight);

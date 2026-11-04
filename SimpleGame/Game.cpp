@@ -1646,6 +1646,9 @@ void Game::Init(Renderer* renderer, int windowW, int windowH)
 	// 모델은 첫 실행에서만 절차적으로 굽고, 이후에는 캐시 파일에서 읽는다.
 	m_Models.LoadOrBuild("models.cache");
 
+	// GL 컨텍스트가 선 뒤라야 버퍼를 올릴 수 있다.
+	m_Meshes.LoadAll(*renderer);
+
 	m_Stats.Reset();
 
 	BuildVillageScene();
@@ -1709,6 +1712,7 @@ RenderContext Game::MakeRenderContext(float ox, float oy)
 
 	ctx.r      = m_R;
 	ctx.models = &m_Models;
+	ctx.meshes = &m_Meshes;
 
 	ctx.originX = ox;
 	ctx.originY = oy;

@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "Renderer.h"
 #include "Profiler.h"
+#include "IsoMath.h"
 
 #include <cstring>
 #include <cmath>
@@ -20,6 +21,14 @@ Renderer::~Renderer()
 	if (m_VBOEllipse) glDeleteBuffers(1, &m_VBOEllipse);
 
 	if (m_SpriteProg) glDeleteProgram(m_SpriteProg);
+	if (m_MeshProg)   glDeleteProgram(m_MeshProg);
+
+	for (size_t i = 0; i < m_Meshes.size(); ++i)
+	for (size_t k = 0; k < m_Meshes[i].prims.size(); ++k)
+	{
+		glDeleteBuffers(1, &m_Meshes[i].prims[k].vbo);
+		glDeleteBuffers(1, &m_Meshes[i].prims[k].ibo);
+	}
 	if (m_TexProg)    glDeleteProgram(m_TexProg);
 	if (m_WaterProg)  glDeleteProgram(m_WaterProg);
 	if (m_FlameProg)  glDeleteProgram(m_FlameProg);
@@ -38,6 +47,7 @@ void Renderer::Initialize(int windowSizeX, int windowSizeY)
 	m_WindowSizeY = (float)windowSizeY;
 
 	m_SpriteProg = CompileShaders("Sprite.vs",   "Sprite.fs");
+	m_MeshProg   = CompileShaders("Mesh.vs",     "Mesh.fs");
 	m_TexProg    = CompileShaders("Textured.vs", "Textured.fs");
 	m_WaterProg  = CompileShaders("Water.vs",    "Water.fs");
 	m_FlameProg  = CompileShaders("Flame.vs",    "Flame.fs");
@@ -58,6 +68,26 @@ void Renderer::Initialize(int windowSizeX, int windowSizeY)
 		m_SpriteUniColor  = glGetUniformLocation(m_SpriteProg, "u_Color");
 		m_SpriteUniRes    = glGetUniformLocation(m_SpriteProg, "u_Resolution");
 		m_SpriteUniRot    = glGetUniformLocation(m_SpriteProg, "u_Rot");
+		m_SpriteUniDepth  = glGetUniformLocation(m_SpriteProg, "u_Depth");
+
+		// 메시 프로그램은 실패해도 넘어간다. 그 경우 UploadMesh 가 -1 을 돌려주고
+		// 소품은 2D 모델로 그려진다 — 화면이 심심해질 뿐 게임은 돈다.
+		if (m_MeshProg == 0)
+			printf("[MESH] Mesh 셰이더 컴파일 실패 — 2D 모델로 그립니다\n");
+
+		m_MeshAttribPos   = glGetAttribLocation (m_MeshProg, "a_Pos");
+		m_MeshAttribNrm   = glGetAttribLocation (m_MeshProg, "a_Normal");
+		m_MeshAttribCol   = glGetAttribLocation (m_MeshProg, "a_Color");
+		m_MeshUniOrigin   = glGetUniformLocation(m_MeshProg, "u_Origin");
+		m_MeshUniWorld    = glGetUniformLocation(m_MeshProg, "u_World");
+		m_MeshUniYaw      = glGetUniformLocation(m_MeshProg, "u_Yaw");
+		m_MeshUniScale    = glGetUniformLocation(m_MeshProg, "u_Scale");
+		m_MeshUniRes      = glGetUniformLocation(m_MeshProg, "u_Resolution");
+		m_MeshUniTile     = glGetUniformLocation(m_MeshProg, "u_Tile");
+		m_MeshUniBase     = glGetUniformLocation(m_MeshProg, "u_Base");
+		m_MeshUniEmissive = glGetUniformLocation(m_MeshProg, "u_Emissive");
+		m_MeshUniTint     = glGetUniformLocation(m_MeshProg, "u_Tint");
+		m_MeshUniLit      = glGetUniformLocation(m_MeshProg, "u_Lit");
 
 		m_TexAttribPos = glGetAttribLocation(m_TexProg, "a_Position");
 		m_TexUniRect   = glGetUniformLocation(m_TexProg, "u_Rect");
@@ -180,6 +210,16 @@ bool Renderer::CreateTargets(int w, int h)
 	if (m_SceneTex == 0)
 		return false;
 
+	// 메시가 생기면서 씬 FBO 에 깊이가 필요해졌다. 블룸 타깃에는 필요 없다 —
+	// 거기는 이미 그려진 그림을 흐리는 자리다.
+	glGenRenderbuffers(1, &m_SceneDepth);
+	glBindRenderbuffer(GL_RENDERBUFFER, m_SceneDepth);
+	glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, w, h);
+
+	glBindFramebuffer(GL_FRAMEBUFFER, m_SceneFBO);
+	glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, m_SceneDepth);
+	glBindFramebuffer(GL_FRAMEBUFFER, 0);
+
 	// 블룸은 절반 해상도로 충분하다. 핑퐁으로 가로·세로 블러를 나눠 건다.
 	for (int i = 0; i < 2; ++i)
 	{
@@ -194,6 +234,7 @@ bool Renderer::CreateTargets(int w, int h)
 
 void Renderer::DestroyTargets()
 {
+	if (m_SceneDepth) { glDeleteRenderbuffers(1, &m_SceneDepth); m_SceneDepth = 0; }
 	if (m_SceneFBO) { glDeleteFramebuffers(1, &m_SceneFBO); m_SceneFBO = 0; }
 	if (m_SceneTex) { glDeleteTextures(1, &m_SceneTex);     m_SceneTex = 0; }
 
@@ -411,7 +452,12 @@ void Renderer::BeginScene(float r, float g, float b)
 
 	glViewport(0, 0, (int)m_WindowSizeX, (int)m_WindowSizeY);
 	glClearColor(r, g, b, 1.0f);
-	glClear(GL_COLOR_BUFFER_BIT);
+
+	// 깊이도 같이 지운다. 기록은 메시 패스에서만 켜지므로 여기서는 풀어 둔다.
+	glDepthMask(GL_TRUE);
+	glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+	glDepthMask(GL_FALSE);
+	glDisable(GL_DEPTH_TEST);
 }
 
 void Renderer::EndScene()
@@ -517,6 +563,7 @@ void Renderer::DrawUnitShape(GLuint vbo, int vertexCount, float x, float y, floa
 	// 유니폼의 기본값은 0 이다. 여기서 빠뜨리면 회전이 (0,0) 이 되어
 	// 모든 도형이 한 점으로 무너진다.
 	glUniform2f(m_SpriteUniRot, rotCos, rotSin);
+	glUniform1f(m_SpriteUniDepth, m_SpriteDepth);
 
 	glEnableVertexAttribArray(m_SpriteAttribPos);
 	glBindBuffer(GL_ARRAY_BUFFER, vbo);
@@ -600,6 +647,180 @@ void Renderer::DrawFlame(float cx, float cyBase, float w, float h,
 	Submit(6, PROF_DC_SHAPE);
 
 	glDisableVertexAttribArray(m_FlameAttribPos);
+}
+
+
+// ─────────────────────────────────────────────────────────────────────────
+//  메시
+// ─────────────────────────────────────────────────────────────────────────
+
+int Renderer::UploadMesh(const GltfMesh& mesh, const std::vector<GltfMaterial>& materials)
+{
+	if (!m_Initialized || m_MeshProg == 0)
+		return -1;
+
+	GpuMesh out;
+
+	for (size_t i = 0; i < mesh.prims.size(); ++i)
+	{
+		const GltfPrimitive& p = mesh.prims[i];
+
+		int verts = p.VertexCount();
+
+		if (verts <= 0 || p.indices.empty())
+			continue;
+
+		// position 3 + normal 3 + color 3 으로 엮는다. 버퍼를 셋으로 나누면
+		// 드로우마다 바인딩이 셋이 된다 — 메시가 백 개 넘으니 묶는 쪽이 낫다.
+		std::vector<float> packed;
+		packed.resize((size_t)verts * 9);
+
+		bool hasNormal = ((int)p.normal.size() >= verts * 3);
+		bool hasColor  = ((int)p.color.size()  >= verts * 4);
+
+		for (int v = 0; v < verts; ++v)
+		{
+			float* d = &packed[(size_t)v * 9];
+
+			d[0] = p.position[v * 3 + 0];
+			d[1] = p.position[v * 3 + 1];
+			d[2] = p.position[v * 3 + 2];
+
+			d[3] = hasNormal ? p.normal[v * 3 + 0] : 0.0f;
+			d[4] = hasNormal ? p.normal[v * 3 + 1] : 1.0f;
+			d[5] = hasNormal ? p.normal[v * 3 + 2] : 0.0f;
+
+			// COLOR_0 는 색이 아니라 배율이다 (FORMAT.md 3절). 없으면 1 이다.
+			d[6] = hasColor ? p.color[v * 4 + 0] : 1.0f;
+			d[7] = hasColor ? p.color[v * 4 + 1] : 1.0f;
+			d[8] = hasColor ? p.color[v * 4 + 2] : 1.0f;
+		}
+
+		MeshPrim gp;
+
+		glGenBuffers(1, &gp.vbo);
+		glBindBuffer(GL_ARRAY_BUFFER, gp.vbo);
+		glBufferData(GL_ARRAY_BUFFER, packed.size() * sizeof(float), packed.data(), GL_STATIC_DRAW);
+
+		glGenBuffers(1, &gp.ibo);
+		glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, gp.ibo);
+		glBufferData(GL_ELEMENT_ARRAY_BUFFER, p.indices.size() * sizeof(unsigned int),
+		             p.indices.data(), GL_STATIC_DRAW);
+
+		gp.indexCount = (int)p.indices.size();
+
+		if (p.material >= 0 && p.material < (int)materials.size())
+		{
+			const GltfMaterial& m = materials[p.material];
+
+			for (int k = 0; k < 3; ++k)
+			{
+				gp.base[k]     = m.baseColor[k];
+				gp.emissive[k] = m.emissive[k];
+			}
+		}
+
+		out.prims.push_back(gp);
+	}
+
+	if (out.prims.empty())
+		return -1;
+
+	m_Meshes.push_back(out);
+
+	return (int)m_Meshes.size() - 1;
+}
+
+// 액터를 그리는 구간을 연다.
+//
+// 이 안에서는 깊이를 **읽는다.** 쓰는 것은 불투명한 메시뿐이다 — 스프라이트는
+// 알파가 있어서(그림자·빛무리) 깊이를 남기면 뒤에 오는 것이 통째로 가려진다.
+// 스프라이트끼리의 앞뒤는 지금처럼 정렬이 맡는다.
+void Renderer::BeginMeshPass()
+{
+	glEnable(GL_DEPTH_TEST);
+	glDepthFunc(GL_LESS);
+	glDepthMask(GL_FALSE);
+}
+
+void Renderer::EndMeshPass()
+{
+	glDisable(GL_DEPTH_TEST);
+	glDepthMask(GL_FALSE);
+
+	// 다음 프레임의 스프라이트가 깊이를 물려받지 않게 풀어 둔다.
+	m_SpriteDepth = -1.0f;
+}
+
+void Renderer::SetSpriteDepth(float worldDepth)
+{
+	m_SpriteDepth = worldDepth;
+}
+
+void Renderer::DrawMesh(int id, float originX, float originY,
+                        float wx, float wy, float h, float yaw, float scale,
+                        float tintR, float tintG, float tintB, float lit)
+{
+	if (!m_Initialized || id < 0 || id >= (int)m_Meshes.size())
+		return;
+
+	const GpuMesh& mesh = m_Meshes[id];
+
+	// 메시만 깊이를 남긴다. 뒷면은 버린다 — 집 안쪽 벽이 비쳐 보이지 않게.
+	glDepthMask(GL_TRUE);
+	glEnable(GL_CULL_FACE);
+	glCullFace(GL_BACK);
+
+	glUseProgram(m_MeshProg);
+
+	glUniform2f(m_MeshUniOrigin, originX, originY);
+	glUniform3f(m_MeshUniWorld,  wx, wy, h);
+	glUniform2f(m_MeshUniYaw,    cosf(yaw), sinf(yaw));
+	glUniform1f(m_MeshUniScale,  scale);
+	glUniform2f(m_MeshUniRes,    m_WindowSizeX, m_WindowSizeY);
+	glUniform2f(m_MeshUniTile,   TILE_W, TILE_H);
+	glUniform3f(m_MeshUniTint,   tintR, tintG, tintB);
+	glUniform1f(m_MeshUniLit,    lit);
+
+	glEnableVertexAttribArray(m_MeshAttribPos);
+
+	if (m_MeshAttribNrm >= 0) glEnableVertexAttribArray(m_MeshAttribNrm);
+	if (m_MeshAttribCol >= 0) glEnableVertexAttribArray(m_MeshAttribCol);
+
+	for (size_t i = 0; i < mesh.prims.size(); ++i)
+	{
+		const MeshPrim& p = mesh.prims[i];
+
+		glUniform3f(m_MeshUniBase,     p.base[0],     p.base[1],     p.base[2]);
+		glUniform3f(m_MeshUniEmissive, p.emissive[0], p.emissive[1], p.emissive[2]);
+
+		glBindBuffer(GL_ARRAY_BUFFER, p.vbo);
+		glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, p.ibo);
+
+		const GLsizei stride = sizeof(float) * 9;
+
+		glVertexAttribPointer(m_MeshAttribPos, 3, GL_FLOAT, GL_FALSE, stride, (void*)0);
+
+		if (m_MeshAttribNrm >= 0)
+			glVertexAttribPointer(m_MeshAttribNrm, 3, GL_FLOAT, GL_FALSE, stride, (void*)(sizeof(float) * 3));
+
+		if (m_MeshAttribCol >= 0)
+			glVertexAttribPointer(m_MeshAttribCol, 3, GL_FLOAT, GL_FALSE, stride, (void*)(sizeof(float) * 6));
+
+		glDrawElements(GL_TRIANGLES, p.indexCount, GL_UNSIGNED_INT, 0);
+
+		Prof::Add(PROF_DC_SHAPE);
+	}
+
+	glDisableVertexAttribArray(m_MeshAttribPos);
+
+	if (m_MeshAttribNrm >= 0) glDisableVertexAttribArray(m_MeshAttribNrm);
+	if (m_MeshAttribCol >= 0) glDisableVertexAttribArray(m_MeshAttribCol);
+
+	glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+
+	glDisable(GL_CULL_FACE);
+	glDepthMask(GL_FALSE);
 }
 
 

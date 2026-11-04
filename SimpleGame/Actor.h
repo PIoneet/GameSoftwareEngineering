@@ -4,6 +4,7 @@
 
 class Renderer;
 class ModelLibrary;
+class MeshLibrary;
 class World;
 class Scene;
 class PlayerActor;
@@ -16,6 +17,9 @@ struct RenderContext
 {
 	Renderer*           r;
 	const ModelLibrary* models;
+
+	// Resource 팩. 0 이거나 해당 메시가 없으면 기존 2D 모델로 떨어진다.
+	const MeshLibrary*  meshes;
 
 	float originX;      // 월드 → 화면 변환의 기준점 (카메라)
 	float originY;

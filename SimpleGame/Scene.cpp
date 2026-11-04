@@ -2,6 +2,7 @@
 #include "Scene.h"
 #include "IsoMath.h"
 #include "Profiler.h"
+#include "Renderer.h"
 
 #include <algorithm>
 
@@ -153,8 +154,20 @@ void Scene::Render(const RenderContext& ctx)
 	{
 		PROF_SCOPE(PROF_RND_ACTORS);
 
+		// 이 구간에서만 깊이를 본다. 메시와 스프라이트가 섞여 있어서,
+		// 깊이 없이는 나무 뒤에 선 NPC 가 나무 위에 그려진다.
+		ctx.r->BeginMeshPass();
+
 		for (size_t i = 0; i < m_Visible.size(); ++i)
+		{
+			// 정렬에 쓴 깊이를 그대로 셰이더에 넘긴다 — 두 경로가 같은 값을 써야
+			// 2D 와 3D 의 앞뒤가 어긋나지 않는다.
+			ctx.r->SetSpriteDepth(m_Visible[i].depth);
+
 			m_Visible[i].actor->Render(ctx);
+		}
+
+		ctx.r->EndMeshPass();
 	}
 
 	m_DrawnLastFrame = (int)m_Visible.size();
