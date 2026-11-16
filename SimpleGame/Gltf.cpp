@@ -421,6 +421,8 @@ bool GltfModel::Load(const char* path)
 	m_Meshes.clear();
 	m_Materials.clear();
 	m_Nodes.clear();
+	m_Skins.clear();
+	m_Animations.clear();
 
 	std::vector<unsigned char> text;
 
@@ -583,12 +585,113 @@ bool GltfModel::Load(const char* path)
 		}
 	}
 
+	// ── 스킨 ──
+	const JsonValue* skins = root.Arr("skins");
+
+	if (skins != 0)
+	{
+		for (size_t i = 0; i < skins->arr.size(); ++i)
+		{
+			const JsonValue& sk = skins->arr[i];
+
+			GltfSkin out;
+
+			const JsonValue* js = sk.Arr("joints");
+
+			if (js != 0)
+			{
+				for (size_t k = 0; k < js->arr.size(); ++k)
+					out.joints.push_back((int)js->arr[k].n);
+			}
+
+			ReadFloats(root, bin, sk.Int("inverseBindMatrices", -1), out.inverseBind);
+
+			m_Skins.push_back(out);
+		}
+	}
+
+	// ── 애니메이션 ──
+	const JsonValue* anims = root.Arr("animations");
+
+	if (anims != 0)
+	{
+		for (size_t i = 0; i < anims->arr.size(); ++i)
+		{
+			const JsonValue& an = anims->arr[i];
+
+			GltfAnimation out;
+			out.name = an.Str("name");
+
+			const JsonValue* samplers = an.Arr("samplers");
+			const JsonValue* channels = an.Arr("channels");
+
+			if (samplers == 0 || channels == 0)
+				continue;
+
+			for (size_t k = 0; k < channels->arr.size(); ++k)
+			{
+				const JsonValue& ch = channels->arr[k];
+				const JsonValue* tg = ch.Find("target");
+
+				if (tg == 0 || tg->kind != JsonValue::OBJ)
+					continue;
+
+				int si = ch.Int("sampler", -1);
+
+				if (si < 0 || si >= (int)samplers->arr.size())
+					continue;
+
+				const JsonValue& sm = samplers->arr[si];
+
+				GltfChannel c;
+
+				c.node = tg->Int("node", -1);
+
+				std::string path = tg->Str("path");
+
+				if      (path == "rotation")    c.path = GLTF_ROTATION;
+				else if (path == "scale")       c.path = GLTF_SCALE;
+				else if (path == "translation") c.path = GLTF_TRANSLATION;
+				else                            continue;   // weights — 쓰지 않는다
+
+				c.step = (sm.Str("interpolation") == "STEP");
+
+				if (!ReadFloats(root, bin, sm.Int("input",  -1), c.times) ||
+				    !ReadFloats(root, bin, sm.Int("output", -1), c.values))
+					continue;
+
+				if (c.node < 0 || c.times.empty())
+					continue;
+
+				for (size_t t = 0; t < c.times.size(); ++t)
+					if (c.times[t] > out.duration)
+						out.duration = c.times[t];
+
+				out.channels.push_back(c);
+			}
+
+			m_Animations.push_back(out);
+		}
+	}
+
 	m_Loaded = !m_Meshes.empty();
 
 	if (!m_Loaded)
 		m_Error = "읽을 메시가 없음";
 
 	return m_Loaded;
+}
+
+int GltfModel::FindAnimation(const char* name) const
+{
+	if (name == 0)
+		return -1;
+
+	for (size_t i = 0; i < m_Animations.size(); ++i)
+		if (m_Animations[i].name == name)
+			return (int)i;
+
+	return -1;
 }
 
 int GltfModel::FindMesh(const char* name) const
