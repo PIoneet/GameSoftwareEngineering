@@ -1,17 +1,32 @@
 #include "stdafx.h"
 #include "World.h"
+#include "Profiler.h"
 
 #include <cmath>
 
-// 호수 — 타원 하나로 잡고 가장자리를 노이즈로 흔들어 원형 티를 없앤다.
-static const float LAKE_CX = 78.0f;
-static const float LAKE_CY = 82.0f;
-static const float LAKE_RX = 22.0f;
-static const float LAKE_RY = 18.0f;
+const VillageDef VILLAGES[VILLAGE_COUNT] =
+{
+	{ L"라벤홀",  112.0f,   34.0f, VS_FARM    },   // 허브 · 농촌
+	{ L"솔레인",  186.2f,   87.9f, VS_MINE    },   // 광산촌
+	{ L"그레이미어",  157.8f,  175.1f, VS_SHORE   },   // 호숫가 어촌
+	{ L"성소 베일",   66.2f,  175.1f, VS_SHRINE  },   // 성지
+	{ L"애쉬게이트",   37.8f,   87.9f, VS_FORT    },   // 변경 요새
+};
 
-// 마을 + 밭이 차지하는 영역. 이 안에는 숲을 자동 생성하지 않는다.
-static const float TOWN_X0 = 25.0f, TOWN_X1 = 58.0f;
-static const float TOWN_Y0 = 25.0f, TOWN_Y1 = 64.0f;
+// 길 한복판은 피해 바깥으로 11타일 비켜 세운다 — 길목을 지키되 길을 막지는 않는다.
+const BanditCamp BANDIT_CAMPS[BANDIT_CAMP_COUNT] =
+{
+	{  155.6f,   52.0f },
+	{  112.0f,  186.1f },
+	{   41.5f,  134.9f },
+};
+
+// 호수 — 타원 하나로 잡고 가장자리를 노이즈로 흔들어 원형 티를 없앤다.
+// 다섯 마을이 이 물을 둘러싸고 앉는다.
+static const float LAKE_CX = LAKE_X;
+static const float LAKE_CY = LAKE_Y;
+static const float LAKE_RX = 27.0f;
+static const float LAKE_RY = 21.0f;
 
 static int ClampInt(int v, int lo, int hi)
 {
@@ -157,10 +172,21 @@ void World::ForceSand(float cx, float cy, float radius)
 	}
 }
 
+// 타일만 보고 걸을 수 있는지 — 오브젝트는 보지 않는다.
+static bool TileWalkable(TileType t)
+{
+	return t != TILE_WALL && t != TILE_WATER;
+}
+
 void World::Generate()
 {
+	m_Kind   = LEVEL_VILLAGE;
+	m_SpawnX = SPAWN_X;
+	m_SpawnY = SPAWN_Y;
+
 	m_Rng = 0x5EED1234u;
 	m_Objects.clear();
+	m_Rooms.clear();
 
 	for (int i = 0; i < GRID_W * GRID_H; ++i)
 		m_Grid[i].clear();
@@ -192,17 +218,27 @@ void World::Generate()
 	}
 
 	// ── 3) 길 ───────────────────────────────────────────────────────
-	CarvePath(VILLAGE_CX, VILLAGE_CY, SPAWN_X, 16.0f, 1.7f);       // 북문 — 숲을 통과해 들어온다
-	CarvePath(VILLAGE_CX, VILLAGE_CY, SHORE_X, SHORE_Y, 1.4f);     // 호숫가
-	CarvePath(VILLAGE_CX, VILLAGE_CY, 30.0f, 56.0f, 1.2f);         // 밭
-	CarvePath(VILLAGE_CX, VILLAGE_CY, 60.0f, 32.0f, 1.1f);         // 동쪽 들길
+	// 이웃한 마을끼리 고리로 잇는다. 어느 마을에서 출발해도 양쪽으로 길이 있고,
+	// 소문을 나르는 NPC 와 산적이 같은 길을 쓴다.
+	for (int i = 0; i < VILLAGE_COUNT; ++i)
+	{
+		const VillageDef& a = VILLAGES[i];
+		const VillageDef& b = VILLAGES[(i + 1) % VILLAGE_COUNT];
+
+		CarvePath(a.x, a.y, b.x, b.y, 1.5f);
+	}
+
+	// 허브에서 호숫가 비석으로 내려가는 샛길 — 서장 퀘스트의 동선.
+	CarvePath(VILLAGE_CX, VILLAGE_CY, SHORE_X, SHORE_Y, 1.2f);
 
 	// 비석이 설 자리는 마른 모래로 만들어 둔다.
 	ForceSand(SIGIL_X, SIGIL_Y, 3.4f);
 
 	// ── 4) 배치 ─────────────────────────────────────────────────────
-	PlaceVillage();
-	PlaceFarm();
+	for (int i = 0; i < VILLAGE_COUNT; ++i)
+		PlaceVillageAt(VILLAGES[i].x, VILLAGES[i].y, VILLAGES[i].style);
+
+	PlaceOutposts();
 	PlaceShore();
 	PlaceForest();
 
@@ -214,71 +250,259 @@ void World::Generate()
 //  배치
 // ─────────────────────────────────────────────────────────────────────────
 
-void World::PlaceVillage()
+// 거점이 설 자리를 비운다.
+//
+// PlaceForest 는 m_NearPath 가 선 칸을 건너뛴다. 마을을 길과 같은 취급으로
+// 표시해 두면 광장 한복판에 소나무가 자라지 않는다.
+void World::ClearArea(float cx, float cy, float radius)
 {
-	// 여관과 예배당 — 마을에서 가장 큰 건물 둘
-	Add(OBJ_INN,    34.0f, 34.0f, 2.1f, 2.1f, 168.0f, 136.0f, true);
-	Add(OBJ_CHAPEL, 36.0f, 27.5f, 1.9f, 1.9f, 140.0f, 158.0f, true);
+	int x0 = (int)(cx - radius), x1 = (int)(cx + radius);
+	int y0 = (int)(cy - radius), y1 = (int)(cy + radius);
 
-	// 일반 가옥
-	Add(OBJ_HOUSE, 46.0f, 33.0f, 1.6f, 1.6f, 124.0f, 108.0f, true);   // 대장간
-	Add(OBJ_HOUSE, 32.0f, 46.0f, 1.6f, 1.6f, 118.0f, 102.0f, true);
-	Add(OBJ_HOUSE, 47.0f, 45.5f, 1.6f, 1.6f, 126.0f, 110.0f, true);
-	Add(OBJ_HOUSE, 45.5f, 28.0f, 1.5f, 1.5f, 112.0f,  98.0f, true);
-	Add(OBJ_HOUSE, 52.0f, 40.0f, 1.6f, 1.6f, 122.0f, 106.0f, true);
-	Add(OBJ_HOUSE, 29.5f, 39.5f, 1.6f, 1.6f, 120.0f, 104.0f, true);
-	Add(OBJ_HOUSE, 38.5f, 50.5f, 1.6f, 1.6f, 116.0f, 100.0f, true);
-	Add(OBJ_HOUSE, 50.5f, 52.0f, 1.5f, 1.5f, 114.0f,  98.0f, true);
+	for (int y = y0; y <= y1; ++y)
+	for (int x = x0; x <= x1; ++x)
+	{
+		if (x < 0 || y < 0 || x >= MAP_W || y >= MAP_H)
+			continue;
 
-	// 광장 시설물
-	Add(OBJ_WELL,     44.0f, 36.0f, 0.8f, 0.8f, 54.0f, 50.0f, true);
-	Add(OBJ_BOARD,    36.2f, 43.2f, 0.5f, 0.4f, 48.0f, 56.0f, true);
-	Add(OBJ_CAMPFIRE, 41.0f, 43.0f, 0.7f, 0.7f, 46.0f, 40.0f, true);
+		float dx = (float)x + 0.5f - cx;
+		float dy = (float)y + 0.5f - cy;
 
-	// 호숫길 초입의 등불 — 마을 밖으로 나가는 동선을 밝혀 준다
-	Add(OBJ_LANTERN, 46.5f, 48.0f, 0.35f, 0.35f, 26.0f, 62.0f, true);
-	Add(OBJ_LANTERN, 52.0f, 54.5f, 0.35f, 0.35f, 26.0f, 62.0f, true);
-	Add(OBJ_LANTERN, 38.0f, 34.5f, 0.35f, 0.35f, 26.0f, 62.0f, true);
+		if (dx * dx + dy * dy > radius * radius)
+			continue;
 
-	// 마을 안 나무와 덤불 — 완전히 휑하지 않게
-	Add(OBJ_TREE, 30.0f, 30.0f, 0.4f, 0.4f, 54.0f, 108.0f, true);
-	Add(OBJ_TREE, 50.5f, 30.5f, 0.4f, 0.4f, 50.0f, 100.0f, true);
-	Add(OBJ_TREE, 35.0f, 54.0f, 0.4f, 0.4f, 56.0f, 112.0f, true);
-	Add(OBJ_TREE, 54.5f, 47.0f, 0.4f, 0.4f, 48.0f,  96.0f, true);
+		// 물가는 건드리지 않는다. 어촌이 호수를 메우면 곤란하다.
+		if (m_Tiles[y][x] == TILE_WATER || m_Tiles[y][x] == TILE_SHALLOW)
+			continue;
 
-	Add(OBJ_BUSH, 42.5f, 31.0f, 0.4f, 0.4f, 38.0f, 30.0f, true);
-	Add(OBJ_BUSH, 31.5f, 43.0f, 0.4f, 0.4f, 36.0f, 28.0f, true);
-
-	// 잡동사니
-	Add(OBJ_CRATE, 45.0f, 34.5f, 0.4f, 0.4f, 32.0f, 28.0f, true);
-	Add(OBJ_CRATE, 35.2f, 36.0f, 0.4f, 0.4f, 30.0f, 26.0f, true);
-	Add(OBJ_CRATE, 48.5f, 44.0f, 0.4f, 0.4f, 30.0f, 26.0f, true);
+		m_NearPath[y][x] = true;
+	}
 }
 
-void World::PlaceFarm()
+// 마을 하나를 세운다.
+//
+// 다섯 마을이 같은 코드로 서지만 같아 보이면 안 된다. 집은 광장을 둘러싸고
+// 고르게 놓되 각도와 거리를 흔들고, **성격(style)이 랜드마크를 정한다** —
+// 그게 멀리서도 "여기가 어디인지" 알아보게 하는 유일한 단서다.
+void World::PlaceVillageAt(float cx, float cy, int style)
 {
-	// 마을 남서쪽 밭. 울타리를 두르고 길이 들어오는 쪽에 출입구를 낸다.
-	const float x0 = 26.0f, x1 = 36.0f;
-	const float y0 = 52.0f, y1 = 62.0f;
+	ClearArea(cx, cy, VILLAGE_RADIUS);
 
-	for (float x = x0; x <= x1; x += 1.0f)
+	// ── 광장 ──
+	if (style == VS_FORT)
+		Add(OBJ_CAMPFIRE, cx, cy, 0.7f, 0.7f, 50.0f, 44.0f, true);
+	else
+		Add(OBJ_WELL, cx, cy, 0.8f, 0.8f, 54.0f, 50.0f, true);
+
+	// ── 집 ──
+	// 광장을 둘러싸는 고리. 각도를 고르게 나눈 뒤 흔들어 격자 티를 없앤다.
+	int houses = (style == VS_SHRINE) ? 6 : 8;
+
+	for (int i = 0; i < houses; ++i)
 	{
-		bool gate = (x > 29.0f && x < 31.5f);
+		float a = (float)i / (float)houses * 6.2832f + Rand01() * 0.45f;
+		float r = 8.5f + Rand01() * 4.0f;
 
-		if (!gate)
-			Add(OBJ_FENCE, x, y0, 0.45f, 0.35f, 30.0f, 26.0f, true);
+		float hx = cx + cosf(a) * r;
+		float hy = cy + sinf(a) * r;
 
-		Add(OBJ_FENCE, x, y1, 0.45f, 0.35f, 30.0f, 26.0f, true);
+		float scale = 0.9f + Rand01() * 0.3f;
+
+		Add(OBJ_HOUSE, hx, hy, 1.6f, 1.6f, 118.0f * scale, 102.0f * scale, true);
 	}
 
-	for (float y = y0 + 1.0f; y < y1; y += 1.0f)
+	// ── 성격이 드러나는 자리 ──
+	switch (style)
 	{
-		Add(OBJ_FENCE, x0, y, 0.35f, 0.45f, 30.0f, 26.0f, true);
-		Add(OBJ_FENCE, x1, y, 0.35f, 0.45f, 30.0f, 26.0f, true);
+
+	case VS_FARM:
+	{
+		// 여관과 밭. 울타리에는 길이 들어오는 쪽으로 문을 낸다.
+		Add(OBJ_INN, cx - 6.0f, cy - 7.0f, 2.1f, 2.1f, 168.0f, 136.0f, true);
+
+		const float fx0 = cx + 5.0f, fx1 = cx + 14.0f;
+		const float fy0 = cy + 5.0f, fy1 = cy + 13.0f;
+
+		for (float x = fx0; x <= fx1; x += 1.0f)
+		{
+			bool gate = (x > cx + 8.5f && x < cx + 10.5f);
+
+			if (!gate)
+				Add(OBJ_FENCE, x, fy0, 0.45f, 0.35f, 30.0f, 26.0f, true);
+
+			Add(OBJ_FENCE, x, fy1, 0.45f, 0.35f, 30.0f, 26.0f, true);
+		}
+
+		for (float y = fy0 + 1.0f; y < fy1; y += 1.0f)
+		{
+			Add(OBJ_FENCE, fx0, y, 0.35f, 0.45f, 30.0f, 26.0f, true);
+			Add(OBJ_FENCE, fx1, y, 0.35f, 0.45f, 30.0f, 26.0f, true);
+		}
+
+		Add(OBJ_STUMP, cx + 12.0f, cy - 4.0f, 0.4f, 0.4f, 34.0f, 22.0f, true);
+
+		break;
 	}
 
-	Add(OBJ_CRATE, 34.6f, 60.0f, 0.4f, 0.4f, 32.0f, 28.0f, true);
-	Add(OBJ_STUMP, 27.5f, 58.0f, 0.4f, 0.4f, 34.0f, 22.0f, true);
+	case VS_MINE:
+	{
+		// 파낸 돌이 쌓여 있고, 쓰다 버린 궤짝이 널려 있다.
+		for (int i = 0; i < 7; ++i)
+		{
+			float a = Rand01() * 6.2832f;
+			float r = 6.0f + Rand01() * 9.0f;
+
+			Add(OBJ_ROCK, cx + cosf(a) * r, cy + sinf(a) * r,
+			    0.4f, 0.35f, 34.0f + Rand01() * 14.0f, 22.0f, true);
+		}
+
+		for (int i = 0; i < 5; ++i)
+		{
+			float a = Rand01() * 6.2832f;
+			float r = 4.0f + Rand01() * 7.0f;
+
+			Add(OBJ_CRATE, cx + cosf(a) * r, cy + sinf(a) * r,
+			    0.4f, 0.4f, 30.0f, 26.0f, true);
+		}
+
+		break;
+	}
+
+	case VS_SHORE:
+	{
+		// 호수를 향해 짐이 쌓여 있다. 배는 없지만 있던 자리는 보인다.
+		float ax = LAKE_X - cx;
+		float ay = LAKE_Y - cy;
+		float al = sqrtf(ax * ax + ay * ay);
+
+		if (al > 0.01f) { ax /= al; ay /= al; }
+
+		for (int i = 0; i < 5; ++i)
+		{
+			float t = 6.0f + (float)i * 2.1f;
+			float s = (Rand01() - 0.5f) * 7.0f;
+
+			Add(OBJ_CRATE, cx + ax * t - ay * s, cy + ay * t + ax * s,
+			    0.4f, 0.4f, 30.0f, 26.0f, true);
+		}
+
+		Add(OBJ_ROCK, cx + ax * 13.0f + ay * 5.0f, cy + ay * 13.0f - ax * 5.0f,
+		    0.4f, 0.35f, 38.0f, 24.0f, true);
+
+		break;
+	}
+
+	case VS_SHRINE:
+	{
+		// 예배당과 비석. 등불은 두지 않는다 — 이 마을은 어둡다.
+		Add(OBJ_CHAPEL, cx, cy - 8.0f, 1.9f, 1.9f, 140.0f, 158.0f, true);
+		Add(OBJ_SIGIL,  cx, cy + 5.5f, 0.5f, 0.5f,  48.0f,  58.0f, true);
+
+		for (int i = 0; i < 5; ++i)
+		{
+			float a = (float)i / 5.0f * 6.2832f;
+
+			Add(OBJ_PINE, cx + cosf(a) * 14.0f, cy + sinf(a) * 14.0f,
+			    0.4f, 0.4f, 50.0f, 110.0f, true);
+		}
+
+		break;
+	}
+
+	case VS_FORT:
+	default:
+	{
+		// 줄 맞춘 울타리와 게시판. 질서가 배치로 보이게.
+		Add(OBJ_BOARD, cx + 3.0f, cy - 3.2f, 0.5f, 0.4f, 48.0f, 56.0f, true);
+
+		for (int i = 0; i < 4; ++i)
+		{
+			float ox = -3.0f + (float)i * 2.0f;
+
+			Add(OBJ_CRATE, cx + ox, cy + 3.6f, 0.4f, 0.4f, 30.0f, 26.0f, true);
+		}
+
+		// 바깥 울타리 — 길이 들어오는 쪽만 비운다.
+		for (int i = 0; i < 40; ++i)
+		{
+			float a = (float)i / 40.0f * 6.2832f;
+
+			// 마을 중심에서 바깥(맵 중심 반대쪽)으로 난 길목은 비운다.
+			float toward = atan2f(LAKE_Y - cy, LAKE_X - cx);
+			float diff   = fabsf(a - toward);
+
+			if (diff > 3.1416f)
+				diff = 6.2832f - diff;
+
+			if (diff < 0.35f)
+				continue;
+
+			Add(OBJ_FENCE, cx + cosf(a) * 15.0f, cy + sinf(a) * 15.0f,
+			    0.4f, 0.4f, 30.0f, 26.0f, true);
+		}
+
+		break;
+	}
+
+	}
+
+	// ── 등불과 자잘한 것들 ──
+	if (style != VS_SHRINE)
+	{
+		for (int i = 0; i < 3; ++i)
+		{
+			float a = Rand01() * 6.2832f;
+			float r = 4.0f + Rand01() * 3.0f;
+
+			Add(OBJ_LANTERN, cx + cosf(a) * r, cy + sinf(a) * r,
+			    0.35f, 0.35f, 26.0f, 62.0f, true);
+		}
+	}
+
+	for (int i = 0; i < 4; ++i)
+	{
+		float a = Rand01() * 6.2832f;
+		float r = 10.0f + Rand01() * 6.0f;
+
+		if (Rand01() > 0.45f)
+		{
+			Add(OBJ_TREE, cx + cosf(a) * r, cy + sinf(a) * r,
+			    0.4f, 0.4f, 50.0f, 100.0f, true);
+		}
+		else
+		{
+			Add(OBJ_BUSH, cx + cosf(a) * r, cy + sinf(a) * r,
+			    0.4f, 0.4f, 36.0f, 28.0f, true);
+		}
+	}
+}
+
+// 길목의 산적 야영지.
+//
+// 마을 안이 아니라 마을과 마을 **사이**에 둔다. 여행하는 NPC 와 플레이어가
+// 지나는 자리라, 가만히 있어도 사건이 난다.
+void World::PlaceOutposts()
+{
+	for (int i = 0; i < BANDIT_CAMP_COUNT; ++i)
+	{
+		const float cx = BANDIT_CAMPS[i].x;
+		const float cy = BANDIT_CAMPS[i].y;
+
+		ClearArea(cx, cy, 9.0f);
+
+		Add(OBJ_CAMPFIRE, cx, cy, 0.7f, 0.7f, 50.0f, 44.0f, true);
+
+		Add(OBJ_CRATE, cx - 3.2f, cy - 2.0f, 0.4f, 0.4f, 34.0f, 30.0f, true);
+		Add(OBJ_CRATE, cx + 3.6f, cy + 1.2f, 0.4f, 0.4f, 32.0f, 28.0f, true);
+		Add(OBJ_STUMP, cx - 4.6f, cy + 0.4f, 0.4f, 0.4f, 36.0f, 24.0f, true);
+		Add(OBJ_STUMP, cx + 4.8f, cy - 1.6f, 0.4f, 0.4f, 34.0f, 22.0f, true);
+
+		// 반쪽짜리 방책 — 한쪽만 막았다
+		for (float x = cx - 5.0f; x <= cx + 5.0f; x += 1.0f)
+			Add(OBJ_FENCE, x, cy - 6.0f, 0.45f, 0.35f, 30.0f, 26.0f, true);
+
+		Add(OBJ_ROCK, cx - 7.0f, cy + 5.0f, 0.4f, 0.35f, 40.0f, 26.0f, true);
+	}
 }
 
 void World::PlaceShore()
@@ -287,10 +511,10 @@ void World::PlaceShore()
 	Add(OBJ_SIGIL, SIGIL_X, SIGIL_Y, 0.5f, 0.5f, 48.0f, 58.0f, true);
 
 	// 어부가 두고 간 것들
-	Add(OBJ_CRATE, 60.4f, 64.0f, 0.4f, 0.4f,  32.0f, 28.0f, true);
-	Add(OBJ_CRATE, 65.6f, 69.0f, 0.4f, 0.4f,  30.0f, 26.0f, true);
-	Add(OBJ_ROCK,  59.0f, 69.5f, 0.4f, 0.35f, 36.0f, 22.0f, true);
-	Add(OBJ_ROCK,  66.5f, 64.5f, 0.4f, 0.35f, 32.0f, 20.0f, true);
+	Add(OBJ_CRATE, SHORE_X - 2.4f, SHORE_Y - 2.6f, 0.4f, 0.4f,  32.0f, 28.0f, true);
+	Add(OBJ_CRATE, SHORE_X + 3.2f, SHORE_Y + 2.4f, 0.4f, 0.4f,  30.0f, 26.0f, true);
+	Add(OBJ_ROCK,  SHORE_X - 3.8f, SHORE_Y + 3.0f, 0.4f, 0.35f, 36.0f, 22.0f, true);
+	Add(OBJ_ROCK,  SHORE_X + 4.1f, SHORE_Y - 1.9f, 0.4f, 0.35f, 32.0f, 20.0f, true);
 
 	// 얕은 물 가장자리의 갈대 — 통행은 막지 않는다
 	for (int y = 0; y < MAP_H; ++y)
@@ -323,8 +547,18 @@ void World::PlaceForest()
 		float fx = (float)x + 0.5f;
 		float fy = (float)y + 0.5f;
 
-		// 마을과 밭은 비워 둔다.
-		if (fx > TOWN_X0 && fx < TOWN_X1 && fy > TOWN_Y0 && fy < TOWN_Y1)
+		// 마을 반경 안에는 숲을 들이지 않는다.
+		bool inTown = false;
+
+		for (int v = 0; v < VILLAGE_COUNT && !inTown; ++v)
+		{
+			float vx = fx - VILLAGES[v].x;
+			float vy = fy - VILLAGES[v].y;
+
+			inTown = (vx * vx + vy * vy) < (VILLAGE_RADIUS * VILLAGE_RADIUS);
+		}
+
+		if (inTown)
 			continue;
 
 		// 가장자리로 갈수록 빽빽해지는 숲 띠
@@ -423,17 +657,19 @@ void World::BuildGrid()
 
 bool World::Blocked(float x, float y, float radius) const
 {
+	Prof::Add(PROF_COLLIDE_CALLS);
+
 	if (x < radius || y < radius || x > MAP_W - radius || y > MAP_H - radius)
 		return true;
 
-	// 타일 — 깊은 물만 막는다. 얕은 물은 걸어 들어갈 수 있다.
+	// 타일 — 깊은 물과 벽이 막는다. 얕은 물은 걸어 들어갈 수 있다.
 	int x0 = (int)floorf(x - radius), x1 = (int)floorf(x + radius);
 	int y0 = (int)floorf(y - radius), y1 = (int)floorf(y + radius);
 
 	for (int ty = y0; ty <= y1; ++ty)
 	for (int tx = x0; tx <= x1; ++tx)
 	{
-		if (Tile(tx, ty) == TILE_WATER)
+		if (!TileWalkable(Tile(tx, ty)))
 			return true;
 	}
 
@@ -442,6 +678,8 @@ bool World::Blocked(float x, float y, float radius) const
 	int cy = ClampInt((int)floorf(y / (float)GRID_CELL), 0, GRID_H - 1);
 
 	const std::vector<int>& cell = m_Grid[cy * GRID_W + cx];
+
+	Prof::Add(PROF_COLLIDE_CANDIDATES, (int)cell.size());
 
 	for (size_t i = 0; i < cell.size(); ++i)
 	{
@@ -459,8 +697,442 @@ bool World::IsOpenGround(float x, float y) const
 {
 	TileType t = Tile((int)floorf(x), (int)floorf(y));
 
-	if (t != TILE_GRASS && t != TILE_MEADOW)
+	if (t != TILE_GRASS && t != TILE_MEADOW && t != TILE_FLOOR)
 		return false;
 
 	return !Blocked(x, y, 0.5f);
+}
+
+
+// ─────────────────────────────────────────────────────────────────────────
+//  1레벨 — 랜덤 폐허
+// ─────────────────────────────────────────────────────────────────────────
+
+// 시작점에서 네 방향으로 퍼지며 닿는 칸을 표시한다.
+static void FloodFill(const std::vector<unsigned char>& open, int sx, int sy,
+                      std::vector<unsigned char>& out)
+{
+	out.assign(open.size(), 0);
+
+	if (sx < 0 || sy < 0 || sx >= MAP_W || sy >= MAP_H)
+		return;
+
+	int start = sy * MAP_W + sx;
+
+	if (!open[start])
+		return;
+
+	std::vector<int> stack;
+	stack.reserve(2048);
+	stack.push_back(start);
+	out[start] = 1;
+
+	const int dx[4] = { 1, -1, 0,  0 };
+	const int dy[4] = { 0,  0, 1, -1 };
+
+	while (!stack.empty())
+	{
+		int i = stack.back();
+		stack.pop_back();
+
+		int x = i % MAP_W;
+		int y = i / MAP_W;
+
+		for (int k = 0; k < 4; ++k)
+		{
+			int nx = x + dx[k];
+			int ny = y + dy[k];
+
+			if (nx < 0 || ny < 0 || nx >= MAP_W || ny >= MAP_H)
+				continue;
+
+			int ni = ny * MAP_W + nx;
+
+			if (out[ni] || !open[ni])
+				continue;
+
+			out[ni] = 1;
+			stack.push_back(ni);
+		}
+	}
+}
+
+void World::CarveRect(int x0, int y0, int x1, int y1, TileType t)
+{
+	if (x0 > x1) { int tmp = x0; x0 = x1; x1 = tmp; }
+	if (y0 > y1) { int tmp = y0; y0 = y1; y1 = tmp; }
+
+	for (int y = y0; y <= y1; ++y)
+	for (int x = x0; x <= x1; ++x)
+	{
+		if (x < 1 || y < 1 || x >= MAP_W - 1 || y >= MAP_H - 1)
+			continue;
+
+		m_Tiles[y][x] = t;
+	}
+}
+
+void World::CarveCorridor(int ax, int ay, int bx, int by, int half)
+{
+	// ㄱ자 — 가로로 먼저 가고 세로로 꺾는다.
+	CarveRect(ax, ay - half, bx, ay + half, TILE_FLOOR);
+	CarveRect(bx - half, ay, bx + half, by, TILE_FLOOR);
+
+	// 복도에는 통행을 막는 물건을 놓지 않는다. m_NearPath 를 그 표식으로 쓴다.
+	int lox = (ax < bx ? ax : bx) - 1;
+	int hix = (ax > bx ? ax : bx) + 1;
+	int loy = (ay < by ? ay : by) - 1;
+	int hiy = (ay > by ? ay : by) + 1;
+
+	for (int y = ay - half - 1; y <= ay + half + 1; ++y)
+	for (int x = lox; x <= hix; ++x)
+	{
+		if (x >= 0 && y >= 0 && x < MAP_W && y < MAP_H)
+			m_NearPath[y][x] = true;
+	}
+
+	for (int y = loy; y <= hiy; ++y)
+	for (int x = bx - half - 1; x <= bx + half + 1; ++x)
+	{
+		if (x >= 0 && y >= 0 && x < MAP_W && y < MAP_H)
+			m_NearPath[y][x] = true;
+	}
+}
+
+void World::PlaceRuinObjects()
+{
+	for (size_t i = 0; i < m_Rooms.size(); ++i)
+	{
+		const Room& rm = m_Rooms[i];
+
+		// 기둥 — 네 칸 간격의 열주. 복도로 쓰이는 줄은 비운다.
+		for (int y = rm.y0 + 2; y <= rm.y1 - 2; y += 4)
+		for (int x = rm.x0 + 2; x <= rm.x1 - 2; x += 4)
+		{
+			if (m_NearPath[y][x] || m_Tiles[y][x] != TILE_FLOOR)
+				continue;
+
+			if (Rand01() > 0.55f)
+				continue;
+
+			Add(OBJ_PILLAR, (float)x + 0.5f, (float)y + 0.5f,
+			    0.45f, 0.45f, 40.0f, 92.0f, true);
+		}
+
+		// 부스러기 — 통행은 막지 않는 장식
+		int rubble = 3 + (int)(Rand01() * 6.0f);
+
+		for (int k = 0; k < rubble; ++k)
+		{
+			int x = rm.x0 + 1 + (int)(Rand01() * (float)(rm.x1 - rm.x0 - 1));
+			int y = rm.y0 + 1 + (int)(Rand01() * (float)(rm.y1 - rm.y0 - 1));
+
+			if (m_Tiles[y][x] != TILE_FLOOR)
+				continue;
+
+			Add(OBJ_RUBBLE, (float)x + 0.5f, (float)y + 0.5f,
+			    0.0f, 0.0f, 36.0f, 18.0f, false);
+		}
+
+		// 상자 — 방마다 최대 하나
+		if (Rand01() < 0.45f)
+		{
+			int x = rm.x0 + 1 + (int)(Rand01() * (float)(rm.x1 - rm.x0 - 1));
+			int y = rm.y0 + 1 + (int)(Rand01() * (float)(rm.y1 - rm.y0 - 1));
+
+			if (m_Tiles[y][x] == TILE_FLOOR && !m_NearPath[y][x])
+			{
+				Add(OBJ_CRATE, (float)x + 0.5f, (float)y + 0.5f,
+				    0.4f, 0.4f, 32.0f, 28.0f, true);
+			}
+		}
+	}
+}
+
+void World::BuildWallShell()
+{
+	// 바닥에 면한 벽만 실제 덩어리로 세운다. 안쪽 벽은 보이지 않으므로 만들지 않는다.
+	// 벽을 오브젝트로 두면 캐릭터와 같은 목록에서 정렬되어 앞뒤가 맞는다.
+	const int dx[4] = { 1, -1, 0,  0 };
+	const int dy[4] = { 0,  0, 1, -1 };
+
+	for (int y = 1; y < MAP_H - 1; ++y)
+	for (int x = 1; x < MAP_W - 1; ++x)
+	{
+		if (m_Tiles[y][x] != TILE_WALL)
+			continue;
+
+		bool facesFloor = false;
+
+		for (int k = 0; k < 4; ++k)
+		{
+			if (TileWalkable(m_Tiles[y + dy[k]][x + dx[k]]))
+			{
+				facesFloor = true;
+				break;
+			}
+		}
+
+		if (!facesFloor)
+			continue;
+
+		// 통행 판정은 타일이 이미 막고 있으므로 오브젝트는 그리기 전용이다.
+		Add(OBJ_WALL, (float)x + 0.5f, (float)y + 0.5f,
+		    0.0f, 0.0f, 64.0f, 54.0f, false);
+	}
+}
+
+void World::RepairConnectivity()
+{
+	const size_t total = (size_t)MAP_W * MAP_H;
+
+	std::vector<unsigned char> tileOpen(total, 0);
+
+	for (int y = 0; y < MAP_H; ++y)
+	for (int x = 0; x < MAP_W; ++x)
+		tileOpen[(size_t)y * MAP_W + x] = TileWalkable(m_Tiles[y][x]) ? 1 : 0;
+
+	int sx = (int)m_SpawnX;
+	int sy = (int)m_SpawnY;
+
+	// ── 1) 타일만 보고 닿는 범위 ──
+	// 구조적으로 끊긴 칸은 벽으로 메운다. 갈 수 없는 방은 없느니만 못하다.
+	std::vector<unsigned char> reach;
+	FloodFill(tileOpen, sx, sy, reach);
+
+	for (int y = 0; y < MAP_H; ++y)
+	for (int x = 0; x < MAP_W; ++x)
+	{
+		size_t i = (size_t)y * MAP_W + x;
+
+		if (tileOpen[i] && !reach[i])
+		{
+			m_Tiles[y][x] = TILE_WALL;
+			tileOpen[i]   = 0;
+		}
+	}
+
+	// ── 2) 오브젝트까지 포함해 다시 확인 ──
+	for (int pass = 0; pass < 4; ++pass)
+	{
+		BuildGrid();
+
+		std::vector<unsigned char> open(total, 0);
+
+		for (int y = 0; y < MAP_H; ++y)
+		for (int x = 0; x < MAP_W; ++x)
+		{
+			size_t i = (size_t)y * MAP_W + x;
+
+			if (!tileOpen[i])
+				continue;
+
+			open[i] = Blocked((float)x + 0.5f, (float)y + 0.5f, 0.30f) ? 0 : 1;
+		}
+
+		std::vector<unsigned char> got;
+		FloodFill(open, sx, sy, got);
+
+		// 열려 있는데 닿지 못한 칸 = 오브젝트가 길을 막았다.
+		std::vector<unsigned char> orphan(total, 0);
+		bool anyOrphan = false;
+
+		for (size_t i = 0; i < total; ++i)
+		{
+			if (open[i] && !got[i])
+			{
+				orphan[i] = 1;
+				anyOrphan = true;
+			}
+		}
+
+		if (!anyOrphan)
+			break;
+
+		// 고립된 칸과 그 주변을 막고 있는 오브젝트를 걷어낸다.
+		std::vector<WorldObject> kept;
+		kept.reserve(m_Objects.size());
+
+		for (size_t k = 0; k < m_Objects.size(); ++k)
+		{
+			const WorldObject& o = m_Objects[k];
+			bool drop = false;
+
+			if (o.blocking)
+			{
+				int x0 = (int)floorf(o.x - o.halfW - 1.0f);
+				int x1 = (int)floorf(o.x + o.halfW + 1.0f);
+				int y0 = (int)floorf(o.y - o.halfH - 1.0f);
+				int y1 = (int)floorf(o.y + o.halfH + 1.0f);
+
+				for (int y = y0; y <= y1 && !drop; ++y)
+				for (int x = x0; x <= x1 && !drop; ++x)
+				{
+					if (x < 0 || y < 0 || x >= MAP_W || y >= MAP_H)
+						continue;
+
+					if (orphan[(size_t)y * MAP_W + x])
+						drop = true;
+				}
+			}
+
+			if (!drop)
+				kept.push_back(o);
+		}
+
+		if (kept.size() == m_Objects.size())
+		{
+			// 지울 오브젝트가 없는데도 닿지 않는다면 그 구역 자체를 없앤다.
+			for (int y = 0; y < MAP_H; ++y)
+			for (int x = 0; x < MAP_W; ++x)
+			{
+				size_t i = (size_t)y * MAP_W + x;
+
+				if (orphan[i])
+				{
+					m_Tiles[y][x] = TILE_WALL;
+					tileOpen[i]   = 0;
+				}
+			}
+		}
+		else
+		{
+			m_Objects.swap(kept);
+		}
+	}
+}
+
+void World::GenerateRuin(unsigned int seed)
+{
+	m_Kind = LEVEL_RUIN;
+	m_Rng  = (seed != 0u) ? seed : 1u;
+
+	m_Objects.clear();
+	m_Rooms.clear();
+
+	for (int i = 0; i < GRID_W * GRID_H; ++i)
+		m_Grid[i].clear();
+
+	// ── 1) 전부 벽으로 채운다 ──
+	for (int y = 0; y < MAP_H; ++y)
+	for (int x = 0; x < MAP_W; ++x)
+	{
+		m_Tiles[y][x]     = TILE_WALL;
+		m_Variation[y][x] = Hash01(x, y);
+		m_NearPath[y][x]  = false;
+	}
+
+	// ── 2) 겹치지 않게 방을 파낸다 ──
+	const int ROOM_TARGET = 15;
+
+	for (int attempt = 0; attempt < 900 && (int)m_Rooms.size() < ROOM_TARGET; ++attempt)
+	{
+		int w = 8 + (int)(Rand01() * 11.0f);
+		int h = 8 + (int)(Rand01() * 11.0f);
+		int x = 3 + (int)(Rand01() * (float)(MAP_W - w - 7));
+		int y = 3 + (int)(Rand01() * (float)(MAP_H - h - 7));
+
+		Room r;
+		r.x0 = x;
+		r.y0 = y;
+		r.x1 = x + w;
+		r.y1 = y + h;
+
+		bool clash = false;
+
+		for (size_t i = 0; i < m_Rooms.size(); ++i)
+		{
+			const Room& o = m_Rooms[i];
+
+			if (r.x0 <= o.x1 + 3 && r.x1 + 3 >= o.x0 &&
+			    r.y0 <= o.y1 + 3 && r.y1 + 3 >= o.y0)
+			{
+				clash = true;
+				break;
+			}
+		}
+
+		if (clash)
+			continue;
+
+		CarveRect(r.x0, r.y0, r.x1, r.y1, TILE_FLOOR);
+		m_Rooms.push_back(r);
+	}
+
+	// ── 3) 방을 차례로 잇는다 ──
+	// 연결성은 여기서 구조적으로 보장된다. 뒤의 검증은 오브젝트가
+	// 길을 막는 경우를 잡기 위한 안전망이다.
+	for (size_t i = 1; i < m_Rooms.size(); ++i)
+	{
+		CarveCorridor((int)m_Rooms[i - 1].CenterX(), (int)m_Rooms[i - 1].CenterY(),
+		              (int)m_Rooms[i].CenterX(),     (int)m_Rooms[i].CenterY(), 1);
+	}
+
+	// ── 4) 여분 통로 — 막다른 길만 있으면 답답하다 ──
+	if (m_Rooms.size() >= 3)
+	{
+		for (int k = 0; k < 4; ++k)
+		{
+			int a = (int)(Rand01() * (float)m_Rooms.size());
+			int b = (int)(Rand01() * (float)m_Rooms.size());
+
+			if (a >= (int)m_Rooms.size()) a = 0;
+			if (b >= (int)m_Rooms.size()) b = 0;
+			if (a == b)                   continue;
+
+			CarveCorridor((int)m_Rooms[a].CenterX(), (int)m_Rooms[a].CenterY(),
+			              (int)m_Rooms[b].CenterX(), (int)m_Rooms[b].CenterY(), 1);
+		}
+	}
+
+	// ── 5) 시작점 — 첫 방 한가운데 ──
+	if (!m_Rooms.empty())
+	{
+		m_SpawnX = m_Rooms[0].CenterX();
+		m_SpawnY = m_Rooms[0].CenterY();
+	}
+	else
+	{
+		m_SpawnX = (float)(MAP_W / 2);
+		m_SpawnY = (float)(MAP_H / 2);
+	}
+
+	// ── 6) 물웅덩이 — 방 구석에만 둔다. 가운데를 막으면 길이 끊긴다. ──
+	for (size_t i = 2; i < m_Rooms.size(); ++i)
+	{
+		if (Rand01() > 0.40f)
+			continue;
+
+		const Room& rm = m_Rooms[i];
+
+		int cx = rm.x0 + 3;
+		int cy = rm.y0 + 3;
+		int rr = 2;
+
+		for (int y = cy - rr; y <= cy + rr; ++y)
+		for (int x = cx - rr; x <= cx + rr; ++x)
+		{
+			if (x <= rm.x0 || y <= rm.y0 || x >= rm.x1 || y >= rm.y1)
+				continue;
+
+			if (m_NearPath[y][x])
+				continue;
+
+			int ddx = x - cx;
+			int ddy = y - cy;
+			int d2  = ddx * ddx + ddy * ddy;
+
+			if (d2 <= rr * rr - 2)       m_Tiles[y][x] = TILE_WATER;
+			else if (d2 <= rr * rr + 1)  m_Tiles[y][x] = TILE_SHALLOW;
+		}
+	}
+
+	// ── 7) 배치와 검증 ──
+	PlaceRuinObjects();
+	RepairConnectivity();
+
+	// 벽 껍데기는 지형이 확정된 뒤에 세운다. 통행은 타일이 막으므로
+	// 이 오브젝트들은 그리기 전용이고 연결성에 영향을 주지 않는다.
+	BuildWallShell();
+	BuildGrid();
 }

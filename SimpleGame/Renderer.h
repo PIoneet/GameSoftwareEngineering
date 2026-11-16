@@ -4,8 +4,11 @@
 #include <fstream>
 #include <iostream>
 
+#include <vector>
+
 #include "Dependencies\glew.h"
 #include "Font.h"
+#include "Gltf.h"
 
 enum TextFont
 {
@@ -13,6 +16,8 @@ enum TextFont
 	FONT_BODY,
 	FONT_TITLE
 };
+
+// 드로우 콜 집계는 Profiler 가 맡는다 (PROF_DC_SHAPE / TEXT / POST).
 
 // 2D 렌더러. 화면 픽셀 좌표(좌상단 원점)만 받는다.
 // 월드 → 스크린 변환은 호출하는 쪽의 책임이다.
@@ -39,9 +44,49 @@ public:
 	void DrawQuad(float x, float y, float w, float h,
 	              float r, float g, float b, float a = 1.0f);
 
+	// ── 3D 메시 ──
+	//
+	// glTF 메시 하나를 GPU 에 올리고 번호를 돌려준다. 실패하면 -1.
+	// 프리미티브(머티리얼이 갈리는 단위)마다 버퍼가 하나씩 생긴다.
+	int  UploadMesh(const GltfMesh& mesh, const std::vector<GltfMaterial>& materials);
+
+	// 메시를 월드 (wx, wy) 의 밑동에 세운다. h 는 띄울 높이(타일), yaw 는 라디안.
+	// 깊이 버퍼를 쓰므로 그리는 순서는 스프라이트만큼 중요하지 않다.
+	void DrawMesh(int id, float originX, float originY,
+	              float wx, float wy, float h, float yaw, float scale,
+	              float tintR, float tintG, float tintB, float lit);
+
+	// 메시 패스를 열고 닫는다. 그 사이에만 깊이 기록이 켜진다.
+	void BeginMeshPass();
+	void EndMeshPass();
+
+	// 스프라이트도 같은 깊이 버퍼를 쓴다. 안 그러면 나무 뒤의 NPC 가 나무 위에 그려진다.
+	// 월드 x + y 를 넘긴다. 음수면 깊이를 쓰지 않는다 (UI · 사후처리).
+	void SetSpriteDepth(float worldDepth);
+
+	// 중심 (cx, cy) 를 축으로 angle(라디안) 만큼 돌린 사각형.
+	// angle 이 0 이면 세로로 선다. 칼날처럼 축에 정렬되지 않는 것에 쓴다.
+	void DrawQuadRot(float cx, float cy, float w, float h, float angle,
+	                 float r, float g, float b, float a = 1.0f);
+
 	// 아이소메트릭 지면 타일. (cx, cy) 는 마름모의 중심.
 	void DrawDiamond(float cx, float cy, float w, float h,
 	                 float r, float g, float b, float a = 1.0f);
+
+	// 원과 타원. 생물 몸통, 구슬, 둥근 창에 쓴다.
+	void DrawEllipse(float cx, float cy, float w, float h,
+	                 float r, float g, float b, float a = 1.0f);
+
+	// 물 타일. 파동은 전부 셰이더가 그린다.
+	// (worldX, worldY) 를 넘겨야 타일 경계에서 물결이 끊기지 않는다.
+	void DrawWater(float cx, float cy, float w, float h,
+	               float worldX, float worldY, float depth, float lit, float time,
+	               float r, float g, float b);
+
+	// 불꽃. 흔들림과 색 그라데이션도 셰이더가 만든다.
+	// (cx, cyBase) 는 불꽃의 밑동 중앙.
+	void DrawFlame(float cx, float cyBase, float w, float h,
+	               float time, float seed, float intensity);
 
 	// (x, y) 는 글자의 베이스라인 좌측.
 	// 주의: 이름을 DrawText 로 두면 안 된다. <windows.h> 가 DrawText 를
@@ -69,8 +114,14 @@ private:
 	void   DestroyTargets();
 	void   DrawFullscreen(GLint attribLocation);
 
-	void   DrawUnitShape(GLuint vbo, float x, float y, float w, float h,
-	                     float r, float g, float b, float a);
+	// rotCos/rotSin 을 기본값으로 두면 회전이 없는 것과 같다.
+	void   DrawUnitShape(GLuint vbo, int vertexCount, float x, float y, float w, float h,
+	                     float r, float g, float b, float a,
+	                     float rotCos = 1.0f, float rotSin = 0.0f);
+
+	// 드로우 콜은 전부 이 문을 지난다. 여기서만 세면 빠뜨릴 곳이 없다.
+	// counter 는 ProfCounter (PROF_DC_*).
+	void   Submit(int vertexCount, int counter);
 
 	Font&  FontFor(TextFont font);
 
@@ -82,6 +133,8 @@ private:
 
 	GLuint m_VBOQuad    = 0;   // 단위 사각형
 	GLuint m_VBODiamond = 0;   // 단위 마름모
+	GLuint m_VBOEllipse = 0;   // 단위 타원 (삼각형 부채꼴)
+	int    m_EllipseVerts = 0;
 
 	// ── 씬 셰이더 ──
 	GLuint m_SpriteProg      = 0;
@@ -89,6 +142,47 @@ private:
 	GLint  m_SpriteUniRect   = -1;
 	GLint  m_SpriteUniColor  = -1;
 	GLint  m_SpriteUniRes    = -1;
+	GLint  m_SpriteUniRot    = -1;
+	GLint  m_SpriteUniDepth  = -1;
+
+	float  m_SpriteDepth = -1.0f;
+
+	// ── 메시 ──
+	GLuint m_MeshProg        = 0;
+	GLint  m_MeshAttribPos   = -1;
+	GLint  m_MeshAttribNrm   = -1;
+	GLint  m_MeshAttribCol   = -1;
+	GLint  m_MeshUniOrigin   = -1;
+	GLint  m_MeshUniWorld    = -1;
+	GLint  m_MeshUniYaw      = -1;
+	GLint  m_MeshUniScale    = -1;
+	GLint  m_MeshUniRes      = -1;
+	GLint  m_MeshUniTile     = -1;
+	GLint  m_MeshUniBase     = -1;
+	GLint  m_MeshUniEmissive = -1;
+	GLint  m_MeshUniTint     = -1;
+	GLint  m_MeshUniLit      = -1;
+
+	// 프리미티브 하나 = 버퍼 한 쌍 + 머티리얼 색.
+	struct MeshPrim
+	{
+		GLuint vbo = 0;
+		GLuint ibo = 0;
+		int    indexCount = 0;
+
+		float base[3]     = { 1.0f, 1.0f, 1.0f };
+		float emissive[3] = { 0.0f, 0.0f, 0.0f };
+	};
+
+	struct GpuMesh
+	{
+		std::vector<MeshPrim> prims;
+	};
+
+	std::vector<GpuMesh> m_Meshes;
+
+	// 씬 FBO 의 깊이 첨부. 메시가 생기면서 필요해졌다.
+	GLuint m_SceneDepth = 0;
 
 	// ── 텍스처 쿼드 (글리프) ──
 	GLuint m_TexProg      = 0;
@@ -98,6 +192,25 @@ private:
 	GLint  m_TexUniRes    = -1;
 	GLint  m_TexUniColor  = -1;
 	GLint  m_TexUniTex    = -1;
+
+	// ── 물 / 불꽃 ──
+	GLuint m_WaterProg      = 0;
+	GLint  m_WaterAttribPos = -1;
+	GLint  m_WaterUniRect   = -1;
+	GLint  m_WaterUniRes    = -1;
+	GLint  m_WaterUniWorld  = -1;
+	GLint  m_WaterUniColor  = -1;
+	GLint  m_WaterUniTime   = -1;
+	GLint  m_WaterUniDepth  = -1;
+	GLint  m_WaterUniLit    = -1;
+
+	GLuint m_FlameProg      = 0;
+	GLint  m_FlameAttribPos = -1;
+	GLint  m_FlameUniRect   = -1;
+	GLint  m_FlameUniRes    = -1;
+	GLint  m_FlameUniTime   = -1;
+	GLint  m_FlameUniSeed   = -1;
+	GLint  m_FlameUniInten  = -1;
 
 	// ── 사후처리 ──
 	GLuint m_BrightProg      = 0;

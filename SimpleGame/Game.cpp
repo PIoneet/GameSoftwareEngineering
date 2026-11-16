@@ -4,44 +4,29 @@
 #include "Draw.h"
 #include "Input.h"
 #include "IsoMath.h"
+#include "Profiler.h"
+#include "Monitor.h"
+
+#include <string>
 
 #include <cmath>
 #include <cstdio>
 #include <cwchar>
-#include <algorithm>
 
 // ─────────────────────────────────────────────────────────────────────────
 //  상수
 // ─────────────────────────────────────────────────────────────────────────
 
-static const float PLAYER_SPEED = 4.6f;    // 타일/초
-static const float NPC_SPEED    = 1.1f;
-static const float BODY_RADIUS  = 0.30f;
 static const float TALK_RANGE   = 2.0f;
+static const float PICKUP_RANGE = 0.9f;
 
-static const int MOTE_COUNT  = 96;
-static const int NPC_COUNT   = 14;
+static const int MOTE_COUNT = 96;
+// 마을 하나당 주민 수. 다섯 마을이 같은 규모로 선다.
+static const int VILLAGE_NPC = 20;
+
+// 들판에 깔아 둘 몬스터 기본 마릿수. 사냥당하면 다른 곳에서 다시 찬다.
+static const int MONSTER_BASE = 100;
 static const int BEAST_COUNT = 16;
-
-// 외형 팔레트 — 망토 / 피부 / 머리
-static const PersonLook LOOKS[] =
-{
-	{ { 0.30f, 0.29f, 0.40f }, { 0.76f, 0.62f, 0.49f }, { 0.20f, 0.16f, 0.13f }, 1.00f }, //  0 미렌
-	{ { 0.34f, 0.29f, 0.19f }, { 0.70f, 0.55f, 0.41f }, { 0.36f, 0.33f, 0.28f }, 1.00f }, //  1 호드
-	{ { 0.20f, 0.31f, 0.34f }, { 0.72f, 0.57f, 0.44f }, { 0.24f, 0.21f, 0.17f }, 1.00f }, //  2 펠
-	{ { 0.46f, 0.31f, 0.34f }, { 0.80f, 0.66f, 0.52f }, { 0.30f, 0.19f, 0.11f }, 0.94f }, //  3 타마
-	{ { 0.26f, 0.23f, 0.23f }, { 0.66f, 0.50f, 0.37f }, { 0.15f, 0.13f, 0.11f }, 1.06f }, //  4 고렌
-	{ { 0.36f, 0.37f, 0.26f }, { 0.79f, 0.66f, 0.53f }, { 0.27f, 0.20f, 0.13f }, 0.74f }, //  5 닙
-	{ { 0.33f, 0.26f, 0.31f }, { 0.74f, 0.54f, 0.44f }, { 0.31f, 0.28f, 0.25f }, 0.98f }, //  6 보스크
-	{ { 0.22f, 0.21f, 0.26f }, { 0.73f, 0.60f, 0.48f }, { 0.55f, 0.53f, 0.50f }, 1.00f }, //  7 에드라
-	{ { 0.40f, 0.28f, 0.22f }, { 0.77f, 0.62f, 0.48f }, { 0.28f, 0.22f, 0.16f }, 0.97f }, //  8 마르타
-	{ { 0.24f, 0.28f, 0.32f }, { 0.71f, 0.57f, 0.44f }, { 0.18f, 0.16f, 0.14f }, 1.05f }, //  9 콜름
-	{ { 0.28f, 0.34f, 0.25f }, { 0.78f, 0.64f, 0.50f }, { 0.34f, 0.26f, 0.15f }, 0.95f }, // 10 위나
-	{ { 0.32f, 0.27f, 0.20f }, { 0.69f, 0.54f, 0.40f }, { 0.22f, 0.18f, 0.14f }, 1.02f }, // 11 도른
-	{ { 0.42f, 0.36f, 0.24f }, { 0.80f, 0.67f, 0.54f }, { 0.24f, 0.17f, 0.11f }, 0.72f }, // 12 셀비
-	{ { 0.27f, 0.26f, 0.28f }, { 0.74f, 0.63f, 0.53f }, { 0.62f, 0.61f, 0.58f }, 0.90f }, // 13 하르윈
-	{ { 0.50f, 0.25f, 0.18f }, { 0.82f, 0.68f, 0.52f }, { 0.26f, 0.18f, 0.12f }, 1.02f }, // 14 플레이어
-};
 
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -200,6 +185,94 @@ static const DialogueSet DIALOGUE[] =
 		L"예순 해를 여기서 살았는데, 호수가 이렇게 조용해진 건 두 번째야.",
 		L"첫 번째? 그땐 다들 잊기로 했지. 그게 제일 편했거든.",
 	}, 2 },
+
+	// 21 — 야나 · 상인
+	{ L"야나 · 잡화상", {
+		L"소금, 초, 밧줄. 셋 다 값이 올랐어요. 이유는 묻지 마시고요.",
+		L"…굳이 말하자면, 밤에 문 걸어 잠그는 집이 늘면 초가 잘 팔립니다.",
+		L"장사꾼은 공포로 먹고살죠. 자랑은 아닙니다만.",
+	}, 3 },
+
+	// 22 — 브리트 · 농부
+	{ L"브리트 · 농부", {
+		L"올해 보리는 잘 됐수다. 그건 좋은 소식이고.",
+		L"나쁜 소식은, 밤에 밭 가장자리에서 뭔가 밟고 다닌 자국이 난다는 거요.",
+		L"사람 발은 아닙디다. 발가락이 너무 많아.",
+	}, 3 },
+
+	// 23 — 오넬 · 성직자
+	{ L"오넬 · 예배당 사제", {
+		L"기도하러 오셨소? 아니면 뭘 물으러 오셨소.",
+		L"요새는 둘째가 훨씬 많더군. 신앙보다 소문이 빨라서.",
+		L"무엇을 듣든, 축제 노래만은 따라 부르지 마시오. 이유는… 나도 모르오.",
+		L"모르는데 왜 말리냐고? 모르니까 말리는 거요.",
+	}, 4 },
+
+	// 24 — 렌 · 성인
+	{ L"렌", {
+		L"안녕하세요. 오늘도 아무도 다치지 않았으면 좋겠네요.",
+		L"사람들이 저를 이상하게 봅니다. 화를 낼 줄 모른다고요.",
+		L"낼 줄 모르는 게 아니라, 내고 나면 되돌릴 수가 없어서요.",
+		L"…칼을 들고 계시네요. 꼭 필요할 때만 쓰시길.",
+	}, 4 },
+
+	// 25 — 테린 · 자경단
+	{ L"테린 · 자경단", {
+		L"밤에는 광장 밖으로 나가지 마쇼. 우리도 다 못 봅니다.",
+		L"요 며칠 사이 순찰을 두 배로 늘렸는데, 그만큼 사람이 준 것도 사실이오.",
+		L"누가 범인인지 알면 좋겠는데. 알면… 알면 어떻게 할지는 나도 모르겠소.",
+	}, 3 },
+
+	// 26 — 산적
+	{ L"낯선 사내", {
+		L"길 잘못 들었수다. 여긴 마을 사람 오는 데가 아니야.",
+		L"가진 거 놓고 가면 곱게 보내 주지. 안 놓으면… 뭐, 그것도 방법이고.",
+	}, 2 },
+
+	// 27 — 수도회 병사
+	{ L"수도회 병사", {
+		L"침묵의 수도회입니다. 이 구역은 통제 중입니다.",
+		L"마을에서 무엇을 들으셨든, 옮기지 마십시오. 기억은 옮겨 붙습니다.",
+		L"심문관님께서 곧 오십니다. 그 전에 돌아가시는 편이 서로 편합니다.",
+	}, 3 },
+
+	// 28 — 신도 (위장)
+	{ L"흰 두건의 사내", {
+		L"길 잃으셨소? 이 근처는 사당이 하나 있을 뿐인데.",
+		L"무너진 지 오래요. 아무도 안 오지. …당신 말고는.",
+		L"밤에 노랫소리가 들린다고들 합디다. 바람이겠지요.",
+		L"그렇게 믿는 편이 편하오. 나도 그렇게 믿소.",
+	}, 4 },
+
+	// 29 — 늪 약초꾼
+	{ L"늪 약초꾼", {
+		L"약초를 사러 왔나, 아니면 내가 뭘 아는지 보러 왔나.",
+		L"어느 쪽이든 앉게. 늙은이는 앉아서 말하는 게 편해.",
+		L"이 늪은 아무 편도 안 들어. 나도 마찬가지고.",
+		L"그래서 아무도 날 지켜 주지 않지. 그게 값이야.",
+	}, 4 },
+
+	// 30 — 하델 · 길드 서기
+	{ L"하델 · 길드 서기", {
+		L"어서 오십시오. 접수 번호 없이 오신 건 규정 위반입니다만, 이번만 넘어가겠습니다.",
+		L"실종 신고서에는 실종자 본인의 서명이 필요합니다. 예, 저도 압니다.",
+		L"규정을 만든 분은 실종되어 본 적이 없으신 모양입니다.",
+		L"…농담입니다. 서류에는 적지 마십시오.",
+	}, 4 },
+
+	// 31 — 고드윈 · 원로 대장장이
+	{ L"고드윈 · 원로", {
+		L"날이 무뎌졌구먼. 내놓게, 봐 줄 테니.",
+		L"쇠는 정직해. 두드린 만큼 단단해지고, 안 두드리면 안 단단해져.",
+		L"사람은 안 그렇더군. 두드릴수록 무른 놈이 있어.",
+		L"…원로회 얘기야. 더는 묻지 말게.",
+	}, 4 },
+
+	// 32 — 일반 주민
+	{ L"주민", {
+		L"낯선 얼굴이네. 요새는 낯선 얼굴이 반갑지가 않아.",
+		L"나쁜 뜻은 아니오. 그냥… 요새가 그렇다는 거지.",
+	}, 2 },
 };
 
 
@@ -215,11 +288,6 @@ static float Dist(float ax, float ay, float bx, float by)
 	float dy = by - ay;
 
 	return sqrtf(dx * dx + dy * dy);
-}
-
-static bool DrawableLess(const Drawable& a, const Drawable& b)
-{
-	return a.depth < b.depth;
 }
 
 static const int WRAP_LINES = 6;
@@ -282,7 +350,7 @@ static int WrapByWidth(Renderer& r, const wchar_t* text, float maxW, TextFont f)
 
 
 // ─────────────────────────────────────────────────────────────────────────
-//  초기화
+//  초기화 / 씬 구성
 // ─────────────────────────────────────────────────────────────────────────
 
 bool Game::FindFreeSpot(float& x, float& y, float radius) const
@@ -312,177 +380,1278 @@ bool Game::FindFreeSpot(float& x, float& y, float radius) const
 	return false;
 }
 
+void Game::SpawnPropsFromWorld()
+{
+	m_Sigil = 0;
+
+	const std::vector<WorldObject>& objs = m_World.Objects();
+
+	for (size_t i = 0; i < objs.size(); ++i)
+	{
+		PropActor* p = new PropActor(objs[i]);
+		m_Scene.Add(p);
+
+		// 비석은 진행 상태에 따라 연출이 바뀌므로 따로 붙들어 둔다.
+		if (objs[i].type == OBJ_SIGIL)
+			m_Sigil = p;
+	}
+}
+
+namespace
+{
+	// 이름 풀. 마을마다 겹치지 않게 앞에서부터 떼어 쓴다.
+	// 모니터에서 서로 구별되어야 해서 생성하지 않고 손으로 적었다.
+	static const wchar_t* NAME_POOL[] =
+	{
+		L"가렌",   L"노르",   L"다인",   L"레프",   L"마들",   L"바르트", L"사른",   L"아른",
+		L"에이른", L"오릭",   L"유나",   L"이젤",   L"카를",   L"케른",   L"타르",   L"파른",
+		L"하윈",   L"헬가",   L"로사",   L"미카",   L"브렌",   L"셀린",   L"에다",   L"요른",
+		L"잔",     L"카야",   L"테오드", L"펠릭",   L"하스",   L"리케",   L"모르간", L"니브",
+		L"올라",   L"페트라", L"군나르", L"잉가",   L"스베인", L"토르드", L"비르타", L"욘",
+		L"아스타", L"에길",   L"프레야", L"할도르", L"이바르", L"요하나", L"크누트", L"리브",
+		L"마그누", L"노라",   L"오드",   L"페르",   L"라그나", L"시그리", L"툴라",   L"울프",
+		L"베가",   L"윌라",   L"이본",   L"자비네", L"코린",   L"달라",   L"에른스", L"피아",
+		L"게르다", L"힐데",   L"이름가", L"요나스", L"카린",   L"레나",   L"마렌",   L"닐스",
+		L"오토",   L"파울",   L"퀸",     L"로베",   L"솔베",   L"트린",   L"우도",   L"비다",
+		L"발터",   L"야라",   L"젤다",   L"아른힐", L"보딜",   L"치타",   L"도르테", L"에이라",
+		L"핀",     L"그로",   L"헨릭",   L"이다",   L"야코브", L"키라",   L"라세",   L"메테",
+		L"니나",   L"오스카", L"피아메", L"라스무", L"시네",   L"토베",
+	};
+
+	static const int NAME_POOL_SIZE = (int)(sizeof(NAME_POOL) / sizeof(NAME_POOL[0]));
+
+	// 마을 성격별 원형 구성. 각 줄의 합이 VILLAGE_NPC 여야 한다.
+	//
+	// 구성비가 곧 마을의 분위기다 — 성소 베일에 신도가 넷이고 애쉬게이트에
+	// 병사가 여섯인 것이, 그 마을이 어떤 곳인지 말해 주는 유일한 수단이다.
+	struct VillageMix
+	{
+		int archetype;
+		int count;
+	};
+
+	static const VillageMix MIX_MINE[] =
+	{ {AT_VILLAGER,5},{AT_FARMER,1},{AT_MERCHANT,2},{AT_SMITH,5},
+	  {AT_CLERIC,1},{AT_VIGILANTE,4},{AT_HERBWIFE,1},{AT_CULTIST,1} };
+
+	static const VillageMix MIX_SHORE[] =
+	{ {AT_VILLAGER,7},{AT_FARMER,4},{AT_MERCHANT,4},{AT_SMITH,1},
+	  {AT_CLERIC,1},{AT_VIGILANTE,2},{AT_HERBWIFE,1} };
+
+	static const VillageMix MIX_SHRINE[] =
+	{ {AT_VILLAGER,4},{AT_FARMER,2},{AT_MERCHANT,1},{AT_CLERIC,6},
+	  {AT_SAINT,2},{AT_CULTIST,4},{AT_HERBWIFE,1} };
+
+	static const VillageMix MIX_FORT[] =
+	{ {AT_VILLAGER,4},{AT_FARMER,2},{AT_MERCHANT,2},{AT_SMITH,2},
+	  {AT_VIGILANTE,3},{AT_SOLDIER,6},{AT_CLERIC,1} };
+
+	// 원형별 대사 세트. 생성된 NPC 는 원형에 맞는 말을 한다.
+	int DialogueForArchetype(int at)
+	{
+		switch (at)
+		{
+		case AT_MERCHANT:  return 21;
+		case AT_FARMER:    return 22;
+		case AT_CLERIC:    return 23;
+		case AT_SAINT:     return 24;
+		case AT_VIGILANTE: return 25;
+		case AT_BANDIT:    return 26;
+		case AT_SOLDIER:   return 27;
+		case AT_CULTIST:   return 28;
+		case AT_HERBWIFE:  return 29;
+		case AT_SMITH:     return 31;
+
+		default:           return 32;
+		}
+	}
+
+	const VillageMix* MixFor(int style, int& outCount)
+	{
+		switch (style)
+		{
+		case VS_MINE:   outCount = (int)(sizeof(MIX_MINE)   / sizeof(MIX_MINE[0]));   return MIX_MINE;
+		case VS_SHORE:  outCount = (int)(sizeof(MIX_SHORE)  / sizeof(MIX_SHORE[0]));  return MIX_SHORE;
+		case VS_SHRINE: outCount = (int)(sizeof(MIX_SHRINE) / sizeof(MIX_SHRINE[0])); return MIX_SHRINE;
+
+		default:        outCount = (int)(sizeof(MIX_FORT)   / sizeof(MIX_FORT[0]));   return MIX_FORT;
+		}
+	}
+}
+
+// 허브 마을의 20명.
+//
+// 서장 퀘스트가 이 이름들에 걸려 있어(증언 셋, 게시판 의뢰) 생성하지 않고
+// 손으로 적은 것을 그대로 쓴다. 나머지 네 마을은 구성비로 만든다.
+void Game::SpawnHubVillagers()
+{
+	struct NpcDef
+	{
+		const wchar_t* name;
+		float ox, oy;      // 마을 중심 기준 오프셋
+		int   set;
+		int   witness;
+		int   look;
+		int   archetype;
+		int   tier;
+	};
+
+	static const NpcDef defs[VILLAGE_NPC] =
+	{
+		{ L"미렌",   -3.2f,  4.0f,  0,  -1,  0, AT_MERCHANT,  TIER_T2 },   // 게시판 — 의뢰인
+		{ L"호드",  -10.0f, 11.0f,  4,   0,  1, AT_FARMER,    TIER_T3 },   // 밭
+		{ L"펠",      9.2f,  8.0f,  5,   1,  2, AT_VILLAGER,  TIER_T3 },
+		{ L"타마",   -4.5f, -2.6f,  6,   2,  3, AT_MERCHANT,  TIER_T3 },   // 여관 앞
+		{ L"고렌",    6.0f, -4.4f,  7,  -1,  4, AT_SMITH,     TIER_T3 },
+		{ L"닙",      1.5f,  5.6f,  8,  -1,  5, AT_VILLAGER,  TIER_T3 },
+		{ L"보스크",  2.6f,  1.0f,  9,  -1,  6, AT_VILLAGER,  TIER_T3 },
+		{ L"에드라", -3.5f, -9.8f, 14,  -1,  7, AT_CLERIC,    TIER_T3 },
+		{ L"마르타", -9.0f, -3.2f, 15,  -1,  8, AT_CLERIC,    TIER_T2 },   // 원로 신관
+		{ L"콜름",    0.0f,-11.5f, 16,  -1,  9, AT_VIGILANTE, TIER_T3 },   // 북문
+		{ L"위나",													  -9.8f,  2.2f, 17, -1, 10, AT_VILLAGER, TIER_T3 },
+		{ L"도른",   10.0f,  2.2f, 18,  -1, 11, AT_VILLAGER,  TIER_T3 },
+		{ L"셀비",    3.2f,  6.6f, 19,  -1, 12, AT_VILLAGER,  TIER_T3 },
+		{ L"하르윈",  1.6f, 12.6f, 20,  -1, 13, AT_FARMER,    TIER_T3 },
+		{ L"하델",   -2.4f,  2.4f, 30,  -1,  1, AT_MERCHANT,  TIER_T2 },   // 길드 서기
+		{ L"고드윈",  6.8f, -5.6f, 31,  -1,  4, AT_SMITH,     TIER_T2 },   // 원로 대장장이
+		{ L"렌",      2.0f,  4.2f, 24,  -1,  7, AT_SAINT,     TIER_T3 },
+		{ L"야나",   -1.2f, -1.8f, 21,  -1,  3, AT_MERCHANT,  TIER_T3 },
+		{ L"테린",   -1.0f,-10.4f, 25,  -1,  9, AT_VIGILANTE, TIER_T3 },
+		{ L"오넬",   -4.6f, -8.4f, 23,  -1,  6, AT_CLERIC,    TIER_T3 },
+	};
+
+	for (int i = 0; i < VILLAGE_NPC; ++i)
+	{
+		float px = VILLAGES[0].x + defs[i].ox;
+		float py = VILLAGES[0].y + defs[i].oy;
+
+		FindFreeSpot(px, py, BODY_RADIUS);
+
+		NpcActor* n = new NpcActor(defs[i].name, defs[i].set,
+		                           defs[i].witness, defs[i].look, 1.0f);
+
+		n->SetHome(px, py);
+		n->SetSeed((float)i * 1.7f);
+		n->SetupFrom(defs[i].archetype, (unsigned int)(i * 2654435761u) ^ 0xC0FFEEu);
+
+		n->tier         = defs[i].tier;
+		n->homeVillage  = 0;
+
+		m_Scene.Add(n);
+	}
+}
+
+// 나머지 네 마을. 성격별 구성비로 만든다.
+void Game::SpawnVillage(int index, int& nameCursor)
+{
+	const VillageDef& v = VILLAGES[index];
+
+	int               mixLen = 0;
+	const VillageMix* mix    = MixFor(v.style, mixLen);
+
+	unsigned int rng  = 0x9E3779B9u ^ (unsigned int)(index * 2654435761u);
+	int          made = 0;
+
+	for (int m = 0; m < mixLen; ++m)
+	for (int k = 0; k < mix[m].count; ++k)
+	{
+		if (made >= VILLAGE_NPC)
+			break;
+
+		rng = rng * 1664525u + 1013904223u;
+
+		// 광장을 둘러싸고 흩어 놓는다. 집 고리(8.5~12.5)보다 안쪽이다.
+		float a = (float)((rng >> 8) % 6283u) * 0.001f;
+
+		rng = rng * 1664525u + 1013904223u;
+		float r = 2.5f + (float)((rng >> 8) % 1000u) * 0.0085f;
+
+		float px = v.x + cosf(a) * r;
+		float py = v.y + sinf(a) * r;
+
+		FindFreeSpot(px, py, BODY_RADIUS);
+
+		const wchar_t* name = NAME_POOL[nameCursor % NAME_POOL_SIZE];
+		++nameCursor;
+
+		int at = mix[m].archetype;
+
+		NpcActor* n = new NpcActor(name, DialogueForArchetype(at), -1,
+		                           (made * 5 + index * 3) % 14, 1.0f);
+
+		n->SetHome(px, py);
+		n->SetSeed((float)(index * 31 + made) * 1.7f);
+		n->SetupFrom(at, (unsigned int)(index * 7919 + made * 104729));
+
+		n->homeVillage = index;
+
+		// 외지 학자만 물들지 않았다 (R3).
+		n->isTuned = (at != AT_SCHOLAR);
+
+		m_Scene.Add(n);
+
+		++made;
+	}
+}
+
+// 길목의 산적. 마을 사람 수에는 넣지 않는다 — 그들은 주민이 아니다.
+void Game::SpawnBandits()
+{
+	static const wchar_t* BANDIT_NAMES[] =
+	{
+		L"갈퀴", L"톱니", L"녹슨 핀", L"두꺼비", L"외눈 바르크",
+		L"쐐기", L"재칼", L"무른 손", L"검은 이빨", L"세 손가락",
+		L"가시", L"구렁", L"뭉개진 코", L"회색 늑대", L"마른 침",
+	};
+
+	int made = 0;
+
+	for (int c = 0; c < BANDIT_CAMP_COUNT; ++c)
+	for (int k = 0; k < 5; ++k)
+	{
+		float a = (float)k / 5.0f * 6.2832f;
+		float r = 2.0f + (float)(k % 3) * 1.4f;
+
+		float px = BANDIT_CAMPS[c].x + cosf(a) * r;
+		float py = BANDIT_CAMPS[c].y + sinf(a) * r;
+
+		FindFreeSpot(px, py, BODY_RADIUS);
+
+		NpcActor* n = new NpcActor(BANDIT_NAMES[made % 15], 26, -1,
+		                           (made * 3) % 14, 1.0f);
+
+		n->SetHome(px, py);
+		n->SetSeed((float)made * 2.3f);
+		n->SetupFrom(AT_BANDIT, (unsigned int)(0xBAD00000u + made * 104729));
+
+		n->homeVillage = -1;   // 돌아갈 마을이 없다
+
+		m_Scene.Add(n);
+
+		++made;
+	}
+}
+
+void Game::SpawnVillagers()
+{
+	SpawnHubVillagers();
+
+	int nameCursor = 0;
+
+	for (int v = 1; v < VILLAGE_COUNT; ++v)
+		SpawnVillage(v, nameCursor);
+
+	SpawnBandits();
+
+	// 잠입 신도 (§2-6) — 주민 중 1~3명이 회차마다 다르게 교단원이 된다.
+	// 신앙심이 유난히 높은 쪽이 먼저 넘어간다. 무작위보다 이쪽이 읽힌다.
+	const std::vector<Actor*>& all = m_Scene.All();
+
+	// 시드는 폐허 생성과 같은 출처를 쓴다 — 회차마다 신도 수가 달라야 한다.
+	unsigned int seed = 0xC0FFEEu ^ (unsigned int)(m_RespawnRng * 2654435761u);
+	int          want = 1 + (int)((seed >> 11) % 3u);
+	int planted = 0;
+
+	for (size_t i = 0; i < all.size() && planted < want; ++i)
+	{
+		if (all[i]->Kind() != ACTOR_NPC)
+			continue;
+
+		NpcActor* n = (NpcActor*)all[i];
+
+		if (n->Archetype() == AT_VILLAGER && n->Trait().faith > 0.62f)
+		{
+			n->covertCultist = true;
+			++planted;
+		}
+	}
+}
+
+
+// 빈 들판에 몬스터 한 마리를 놓는다. 자리를 못 찾으면 false.
+//
+// awayFrom 은 "여기서 멀리" — 리젠할 때 플레이어 눈앞에 솟아나지 않게 한다.
+bool Game::SpawnOneMonster(unsigned int& rng, float awayX, float awayY, float awayDist)
+{
+	for (int i = 0; i < 40; ++i)
+	{
+		rng = rng * 1664525u + 1013904223u;
+		float fx = (float)((rng >> 8) % 100000u) * 0.00001f * (float)(MAP_W - 8) + 4.0f;
+
+		rng = rng * 1664525u + 1013904223u;
+		float fy = (float)((rng >> 8) % 100000u) * 0.00001f * (float)(MAP_H - 8) + 4.0f;
+
+		if (!m_World.IsOpenGround(fx, fy))
+			continue;
+
+		// 사람 사는 자리와 그 앞마당은 비워 둔다.
+		if (NearOutpost(fx, fy, 8.0f))
+			continue;
+
+		float ax = fx - awayX;
+		float ay = fy - awayY;
+
+		if (ax * ax + ay * ay < awayDist * awayDist)
+			continue;
+
+		// 마을에서 멀수록 험한 놈이 나온다 — 폐허의 "안쪽 방일수록" 과 같은 원리.
+		float best = 1e9f;
+
+		for (int v = 0; v < VILLAGE_COUNT; ++v)
+		{
+			float dx = fx - VILLAGES[v].x;
+			float dy = fy - VILLAGES[v].y;
+			float d2 = dx * dx + dy * dy;
+
+			if (d2 < best)
+				best = d2;
+		}
+
+		float d = sqrtf(best);
+
+		rng = rng * 1664525u + 1013904223u;
+
+		int kind = 0;
+
+		if      (d > 46.0f) kind = (int)((rng >> 8) % 3u);
+		else if (d > 30.0f) kind = (int)((rng >> 8) % 2u);
+
+		MonsterActor* m = new MonsterActor(kind);
+
+		m->x = fx;
+		m->y = fy;
+		m->SetSeed((float)(rng % 997u) * 0.37f);
+
+		m_Scene.Add(m);
+
+		return true;
+	}
+
+	return false;
+}
+
+// 마을과 마을 사이의 들판을 채운다.
+void Game::SpawnVillageMonsters()
+{
+	unsigned int rng = 0x51EEDu ^ (unsigned int)(m_Hidden.stir * 7919);
+
+	for (int i = 0; i < MonsterTarget(); ++i)
+		SpawnOneMonster(rng, 0.0f, 0.0f, 0.0f);
+}
+
+// 목표 마릿수. 뒤척임이 커지면 들판이 더 붐빈다 (§13-2 HV_STIR).
+int Game::MonsterTarget() const
+{
+	return MONSTER_BASE + m_Hidden.stir / 2;
+}
+
+// 사냥당한 만큼 다른 곳에서 다시 채운다.
+//
+// 0.5초마다 불린다. 한 번에 조금씩만 채워서, 무리를 쓸어버린 직후에도
+// 같은 자리에 우르르 솟아나지 않게 한다.
+void Game::MaintainMonsters(int aliveNow)
+{
+	int want = MonsterTarget() - aliveNow;
+
+	if (want <= 0)
+		return;
+
+	if (want > 6)
+		want = 6;
+
+	float px = (m_Player != 0) ? m_Player->WorldX() : 0.0f;
+	float py = (m_Player != 0) ? m_Player->WorldY() : 0.0f;
+
+	unsigned int rng = m_RespawnRng;
+
+	for (int i = 0; i < want; ++i)
+	{
+		// 플레이어에게서 45타일 밖 — 화면 밖이다.
+		if (!SpawnOneMonster(rng, px, py, 45.0f))
+			break;
+	}
+
+	m_RespawnRng = rng;
+}
+
+// 사람이 사는 자리인지. 몬스터 배치에서 걸러 낸다.
+bool Game::NearOutpost(float x, float y, float radius) const
+{
+	for (int i = 0; i < VILLAGE_COUNT; ++i)
+	{
+		float dx = x - VILLAGES[i].x;
+		float dy = y - VILLAGES[i].y;
+		float r  = VILLAGE_RADIUS + radius;
+
+		if (dx * dx + dy * dy < r * r)
+			return true;
+	}
+
+	for (int i = 0; i < BANDIT_CAMP_COUNT; ++i)
+	{
+		float dx = x - BANDIT_CAMPS[i].x;
+		float dy = y - BANDIT_CAMPS[i].y;
+		float r  = 11.0f + radius;
+
+		if (dx * dx + dy * dy < r * r)
+			return true;
+	}
+
+	return false;
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+//  모니터링 스냅샷
+// ─────────────────────────────────────────────────────────────────────────
+//
+// 게임 상태를 JSON 한 덩어리로 만들어 Monitor 에 넘긴다. 브라우저는 그것만 읽는다.
+// 여기서 지키는 것:
+//  - **숨은 변수도 내보낸다.** 이건 개발용 창구다. 게임 UI 에는 여전히 안 나온다
+//    (STORY.md §13-1 은 플레이어에게 감추라는 것이지 개발자에게가 아니다).
+//  - **초당 두 번만 만든다.** 매 프레임 1만 액터를 훑으면 그게 더 비싸다.
+
+namespace
+{
+	// 지역 — 모니터가 집계를 낼 단위. 마을 다섯 + 길목 야영지 셋.
+	// 어디에도 들지 않으면 들판이다.
+	static const int DISTRICT_COUNT = VILLAGE_COUNT + BANDIT_CAMP_COUNT;
+
+	static const wchar_t* CAMP_NAMES[BANDIT_CAMP_COUNT] =
+	{
+		L"까마귀발 야영지", L"남쪽 길목", L"서쪽 길목",
+	};
+
+	const wchar_t* DistrictName(int i)
+	{
+		if (i < 0 || i >= DISTRICT_COUNT)
+			return L"들판";
+
+		if (i < VILLAGE_COUNT)
+			return VILLAGES[i].name;
+
+		return CAMP_NAMES[i - VILLAGE_COUNT];
+	}
+
+	void DistrictPos(int i, float& x, float& y, float& r)
+	{
+		if (i < VILLAGE_COUNT)
+		{
+			x = VILLAGES[i].x;
+			y = VILLAGES[i].y;
+			r = VILLAGE_RADIUS + 4.0f;
+
+			return;
+		}
+
+		const BanditCamp& c = BANDIT_CAMPS[i - VILLAGE_COUNT];
+
+		x = c.x;
+		y = c.y;
+		r = 12.0f;
+	}
+
+	// 어느 지역에도 안 들면 -1 (들판).
+	int DistrictAt(float x, float y)
+	{
+		for (int i = 0; i < DISTRICT_COUNT; ++i)
+		{
+			float dx, dy, r;
+			DistrictPos(i, dx, dy, r);
+
+			dx = x - dx;
+			dy = y - dy;
+
+			if (dx * dx + dy * dy < r * r)
+				return i;
+		}
+
+		return -1;
+	}
+
+	const char* StyleName(int st)
+	{
+		switch (st)
+		{
+		case VS_MINE:   return "광산촌";
+		case VS_SHORE:  return "어촌";
+		case VS_SHRINE: return "성지";
+		case VS_FORT:   return "요새";
+
+		default:        return "농촌";
+		}
+	}
+
+	const char* FactionName(int f)
+	{
+		switch (f)
+		{
+		case FC_PARTY:   return "party";
+		case FC_CHOIR:   return "choir";
+		case FC_SILENCE: return "silence";
+		case FC_BANDIT:  return "bandit";
+		case FC_MONSTER: return "monster";
+
+		default:         return "none";
+		}
+	}
+
+	const char* StateName(int s)
+	{
+		switch (s)
+		{
+		case AG_ALERT:   return "alert";
+		case AG_HOSTILE: return "hostile";
+		case AG_ATTACK:  return "attack";
+		case AG_FLEE:    return "flee";
+
+		default:         return "calm";
+		}
+	}
+
+	const char* TierName(int t)
+	{
+		switch (t)
+		{
+		case TIER_T0: return "T0";
+		case TIER_T1: return "T1";
+		case TIER_T2: return "T2";
+
+		default:      return "T3";
+		}
+	}
+
+	const char* EventKindName(int k)
+	{
+		switch (k)
+		{
+		case EV_PLAYER_KILL: return "playerKill";
+		case EV_MURDER:      return "murder";
+		case EV_PLAYER_DOWN: return "playerDown";
+		case EV_THRESHOLD:   return "threshold";
+
+		default:             return "kill";
+		}
+	}
+
+	const char* MonsterName(int kind)
+	{
+		switch (kind)
+		{
+		case 1:  return "spitter";
+		case 2:  return "chomper";
+
+		default: return "slime";
+		}
+	}
+
+	// UTF-16(wchar_t) → UTF-8. Windows API 를 쓰지 않는 쪽이 헤더가 깨끗하다.
+	// 덤으로 JSON 이스케이프까지 한 번에 끝낸다.
+	void AppendJsonString(std::string& out, const wchar_t* w)
+	{
+		out += '"';
+
+		for (; w != 0 && *w != 0; ++w)
+		{
+			unsigned int cp = (unsigned int)*w;
+
+			// 서로게이트 쌍은 한 글자로 합친다.
+			if (cp >= 0xD800 && cp <= 0xDBFF && w[1] >= 0xDC00 && w[1] <= 0xDFFF)
+			{
+				cp = 0x10000 + ((cp - 0xD800) << 10) + ((unsigned int)w[1] - 0xDC00);
+				++w;
+			}
+
+			switch (cp)
+			{
+			case '"':  out += "\\\"";  continue;
+			case '\\': out += "\\\\";  continue;
+			case '\n': out += "\\n";   continue;
+			case '\r': out += "\\r";   continue;
+			case '\t': out += "\\t";   continue;
+			}
+
+			if (cp < 0x20)
+			{
+				char esc[8];
+				_snprintf_s(esc, sizeof(esc), _TRUNCATE, "\\u%04x", cp);
+				out += esc;
+
+				continue;
+			}
+
+			if (cp < 0x80)
+			{
+				out += (char)cp;
+			}
+			else if (cp < 0x800)
+			{
+				out += (char)(0xC0 | (cp >> 6));
+				out += (char)(0x80 | (cp & 0x3F));
+			}
+			else if (cp < 0x10000)
+			{
+				out += (char)(0xE0 | (cp >> 12));
+				out += (char)(0x80 | ((cp >> 6) & 0x3F));
+				out += (char)(0x80 | (cp & 0x3F));
+			}
+			else
+			{
+				out += (char)(0xF0 | (cp >> 18));
+				out += (char)(0x80 | ((cp >> 12) & 0x3F));
+				out += (char)(0x80 | ((cp >> 6) & 0x3F));
+				out += (char)(0x80 | (cp & 0x3F));
+			}
+		}
+
+		out += '"';
+	}
+
+	void AppendNum(std::string& out, const char* key, double v, int digits = 2)
+	{
+		char buf[96];
+
+		_snprintf_s(buf, sizeof(buf), _TRUNCATE, "\"%s\":%.*f", key, digits, v);
+		out += buf;
+	}
+
+	void AppendInt(std::string& out, const char* key, int v)
+	{
+		char buf[64];
+
+		_snprintf_s(buf, sizeof(buf), _TRUNCATE, "\"%s\":%d", key, v);
+		out += buf;
+	}
+
+	void AppendStr(std::string& out, const char* key, const char* v)
+	{
+		out += '"';
+		out += key;
+		out += "\":\"";
+		out += v;
+		out += '"';
+	}
+
+	void AppendBool(std::string& out, const char* key, bool v)
+	{
+		out += '"';
+		out += key;
+		out += "\":";
+		out += (v ? "true" : "false");
+	}
+}
+
+bool Game::VillageKnows(int v, unsigned int id) const
+{
+	if (v < 0 || v >= VILLAGE_COUNT || id == 0)
+		return false;
+
+	for (int i = 0; i < KNOWN_CAP; ++i)
+		if (m_VillageKnown[v][i] == id)
+			return true;
+
+	return false;
+}
+
+// 마을이 소문을 처음 들었다. 그때 한 번만 공포가 오른다.
+void Game::VillageLearn(int v, unsigned int id, int weight)
+{
+	if (v < 0 || v >= VILLAGE_COUNT || id == 0)
+		return;
+
+	m_VillageKnown[v][m_VillageKnownHead[v]] = id;
+	m_VillageKnownHead[v] = (m_VillageKnownHead[v] + 1) % KNOWN_CAP;
+
+	m_Hidden.fear[v] += weight;
+
+	if (m_Hidden.fear[v] > 100)
+		m_Hidden.fear[v] = 100;
+}
+
+// 소문을 한 걸음 퍼뜨린다 (STORY.md §14-6).
+//
+// 두 단계뿐이다.
+//   1) 새 사건을 **본 사람**이 기억한다 (현장 반경 안).
+//   2) 기억하는 사람이 **지금 서 있는 마을**이 그 이야기를 알게 된다.
+//
+// 그래서 소문은 사람의 걸음보다 빨리 가지 못한다. 상인이 이웃 마을까지
+// 걸어가는 20초 동안, 저쪽은 아무것도 모른 채로 있다.
+void Game::SpreadRumors()
+{
+	// ── 1) 목격 ──
+	unsigned int newest = EventLog::LastId();
+
+	if (newest > m_LastEventId)
+	{
+		std::vector<Actor*> witnesses;
+
+		for (int i = 0; i < EventLog::Count(); ++i)
+		{
+			const WorldEvent& e = EventLog::At(i);
+
+			if (e.id <= m_LastEventId)
+				break;   // At(0) 이 가장 최근이라, 옛것에 닿으면 끝이다
+
+			if (e.weight <= 0)
+				continue;
+
+			m_Scene.QueryNear(e.x, e.y, 14.0f, ACTOR_NPC, witnesses);
+
+			for (size_t k = 0; k < witnesses.size(); ++k)
+			{
+				NpcActor* n = (NpcActor*)witnesses[k];
+
+				if (!n->IsDying())
+					n->LearnRumor(e.id);
+			}
+		}
+
+		m_LastEventId = newest;
+	}
+
+	// ── 2) 옮기기 ──
+	// 마을에 들어와 있는 사람의 주머니를 턴다. homeVillage 가 아니라 **지금 위치**로
+	// 판정해야 한다 — 떠난 순간이 아니라 도착한 순간에 소문이 닿아야 하기 때문이다.
+	const std::vector<Actor*>& all = m_Scene.All();
+
+	for (size_t i = 0; i < all.size(); ++i)
+	{
+		if (all[i]->Kind() != ACTOR_NPC)
+			continue;
+
+		NpcActor* n = (NpcActor*)all[i];
+
+		if (n->IsDying())
+			continue;
+
+		int v = DistrictAt(n->WorldX(), n->WorldY());
+
+		if (v < 0 || v >= VILLAGE_COUNT)
+			continue;   // 길목 야영지와 들판에는 소문이 고이지 않는다
+
+		for (int r = 0; r < NpcActor::RUMOR_CAP; ++r)
+		{
+			unsigned int id = n->rumor[r];
+
+			if (id == 0 || VillageKnows(v, id))
+				continue;
+
+			// 무게를 찾으려면 사건을 되짚어야 한다. 고리가 64칸이라 금방이다.
+			int weight = 0;
+
+			for (int e = 0; e < EventLog::Count(); ++e)
+			{
+				if (EventLog::At(e).id == id)
+				{
+					weight = EventLog::At(e).weight;
+					break;
+				}
+			}
+
+			VillageLearn(v, id, weight);
+		}
+	}
+}
+
+void Game::PushMonitorSnapshot()
+{
+	if (!Monitor::Running())
+		return;
+
+	// 지역별 집계판. 액터를 한 번만 훑으면서 여기에 쌓는다.
+	struct Agg
+	{
+		int   npc, alive, monster, hostile;
+		float fear, aggression;
+	};
+
+	Agg agg[DISTRICT_COUNT + 1];   // 마지막 칸은 들판
+
+	for (int i = 0; i <= DISTRICT_COUNT; ++i)
+	{
+		agg[i].npc        = 0;
+		agg[i].alive      = 0;
+		agg[i].monster    = 0;
+		agg[i].hostile    = 0;
+		agg[i].fear       = 0.0f;
+		agg[i].aggression = 0.0f;
+	}
+
+	const std::vector<Actor*>& all = m_Scene.All();
+
+	std::string npcs;
+	npcs.reserve(16384);
+
+	int nNpc = 0, nAliveNpc = 0, nMonster = 0, nAliveMonster = 0;
+	int nBeast = 0, nProp = 0, nPickup = 0;
+	int byKind[3] = { 0, 0, 0 };
+
+	for (size_t i = 0; i < all.size(); ++i)
+	{
+		Actor* a = all[i];
+		int    k = a->Kind();
+
+		if (k == ACTOR_PROP)
+		{
+			++nProp;
+			continue;
+		}
+
+		if (k == ACTOR_BEAST)
+		{
+			++nBeast;
+			continue;
+		}
+
+		if (k == ACTOR_PICKUP)
+		{
+			++nPickup;
+			continue;
+		}
+
+		int d = DistrictAt(a->WorldX(), a->WorldY());
+		int slot = (d < 0) ? DISTRICT_COUNT : d;
+
+		if (k == ACTOR_MONSTER)
+		{
+			MonsterActor* m = (MonsterActor*)a;
+
+			++nMonster;
+			++agg[slot].monster;
+
+			if (!m->IsDying())
+				++nAliveMonster;
+
+			int mk = m->MonsterKind();
+
+			if (mk >= 0 && mk < 3)
+				++byKind[mk];
+
+			continue;
+		}
+
+		if (k != ACTOR_NPC)
+			continue;
+
+		NpcActor* n = (NpcActor*)a;
+
+		++nNpc;
+		++agg[slot].npc;
+
+		agg[slot].fear       += n->Trait().fear;
+		agg[slot].aggression += n->Trait().aggression;
+
+		if (!n->IsDying())
+			++agg[slot].alive;
+
+		if (n->State() == AG_HOSTILE || n->State() == AG_ATTACK)
+			++agg[slot].hostile;
+
+		if (!n->IsDying())
+			++nAliveNpc;
+
+		// ── NPC 한 명 ──
+		if (!npcs.empty())
+			npcs += ',';
+
+		npcs += '{';
+
+		npcs += "\"name\":";
+		AppendJsonString(npcs, n->Name());
+
+		npcs += ",\"arch\":";
+		AppendJsonString(npcs, ArchetypeInfo(n->Archetype()).label);
+
+		npcs += ',';  AppendStr(npcs, "faction", FactionName(n->Faction()));
+		npcs += ',';  AppendStr(npcs, "state",   StateName(n->State()));
+		npcs += ',';  AppendStr(npcs, "tier",    TierName(n->tier));
+
+		npcs += ',';  AppendNum(npcs, "x", a->WorldX(), 1);
+		npcs += ',';  AppendNum(npcs, "y", a->WorldY(), 1);
+
+		npcs += ',';  AppendInt(npcs, "hp",    n->Hp());
+		npcs += ',';  AppendInt(npcs, "maxHp", n->MaxHp());
+
+		npcs += ',';  AppendNum(npcs, "faith",      n->Trait().faith,      2);
+		npcs += ',';  AppendNum(npcs, "fear",       n->Trait().fear,       2);
+		npcs += ',';  AppendNum(npcs, "aggression", n->Trait().aggression, 2);
+		npcs += ',';  AppendNum(npcs, "loyalty",    n->Trait().loyalty,    2);
+
+		npcs += ',';  AppendBool(npcs, "covert", n->covertCultist);
+		npcs += ',';  AppendBool(npcs, "tuned",  n->isTuned);
+		npcs += ',';  AppendBool(npcs, "erased", n->isErased);
+		npcs += ',';  AppendBool(npcs, "dying",  n->IsDying());
+
+		npcs += ",\"district\":";
+		AppendJsonString(npcs, DistrictName(d));
+
+		npcs += '}';
+	}
+
+	// 사냥당한 만큼 다시 채운다. 여기는 이미 액터를 전수 조회한 자리라
+	// 살아 있는 마릿수를 공짜로 알고 있다.
+	MaintainMonsters(nAliveMonster);
+
+	// 소문은 사람을 타고 퍼진다. 공포도가 오르는 것도 여기서다.
+	SpreadRumors();
+
+	// ── 마을의 상태가 바뀌는 순간을 잡는다 ──
+	//
+	// 수치가 60 을 넘은 "상태" 는 카드에 늘 떠 있지만, 넘은 "순간" 은 지나가면 사라진다.
+	// 사건으로 박아 두어야 나중에 "이때부터 자경단이 돌기 시작했다" 를 짚을 수 있다.
+	if (m_Hidden.VigilanteActive() != m_WasVigilante)
+	{
+		m_WasVigilante = m_Hidden.VigilanteActive();
+
+		EventLog::Push(m_Time, EV_THRESHOLD, 0, L"공포도",
+		               m_WasVigilante ? L"자경단 결성" : L"자경단 해산",
+		               VILLAGE_CX, VILLAGE_CY, m_Hidden);
+	}
+
+	if (m_Hidden.ChoirKilling() != m_WasChoirKilling)
+	{
+		m_WasChoirKilling = m_Hidden.ChoirKilling();
+
+		EventLog::Push(m_Time, EV_THRESHOLD, 0, L"교단 세력",
+		               m_WasChoirKilling ? L"마을 내 암살 시작" : L"암살 중단",
+		               VILLAGE_CX, VILLAGE_CY, m_Hidden);
+	}
+
+	if (m_Hidden.MonstersRising() != m_WasMonstersRising)
+	{
+		m_WasMonstersRising = m_Hidden.MonstersRising();
+
+		EventLog::Push(m_Time, EV_THRESHOLD, 0, L"뒤척임",
+		               m_WasMonstersRising ? L"몬스터 증가" : L"몬스터 진정",
+		               VILLAGE_CX, VILLAGE_CY, m_Hidden);
+	}
+
+	// ── 추이 ──
+	// 0.5초마다 한 점, 240점이면 2분치. 그 이상은 그래프에서 읽히지도 않는다.
+	Sample sm;
+
+	sm.t            = m_Time;
+	sm.fear         = m_Hidden.FearAvg();
+	sm.choir        = m_Hidden.choir;
+	sm.stir         = m_Hidden.stir;
+	sm.npcAlive     = nAliveNpc;
+	sm.monsterAlive = nAliveMonster;
+
+	m_History.push_back(sm);
+
+	if (m_History.size() > 240)
+		m_History.erase(m_History.begin());
+
+	// ── 조립 ──
+	std::string j;
+	j.reserve(npcs.size() + 4096);
+
+	j += '{';
+
+	AppendNum(j, "t", m_Time, 1);
+	j += ',';  AppendStr(j, "level", (m_Level == LEVEL_RUIN) ? "ruin" : "village");
+
+	j += ",\"perf\":{";
+	AppendNum(j, "fps", Prof::Fps(), 1);
+	j += ',';  AppendNum(j, "frameMs", Prof::FrameMs(), 2);
+	j += ',';  AppendNum(j, "gpuMs",   Prof::GpuMs(),   2);
+	j += ',';  AppendInt(j, "actors",  m_Scene.ActorCount());
+	j += ',';  AppendInt(j, "drawn",   m_Scene.DrawnLastFrame());
+	j += '}';
+
+	j += ",\"hidden\":{";
+	AppendInt(j, "fear",  m_Hidden.FearAvg());
+	j += ',';  AppendInt(j, "fearMax", m_Hidden.FearMax());
+	j += ',';  AppendInt(j, "choir", m_Hidden.choir);
+	j += ',';  AppendInt(j, "stir",  m_Hidden.stir);
+	j += ',';  AppendBool(j, "vigilante",      m_Hidden.VigilanteActive());
+	j += ',';  AppendBool(j, "choirKilling",   m_Hidden.ChoirKilling());
+	j += ',';  AppendBool(j, "monstersRising", m_Hidden.MonstersRising());
+	j += '}';
+
+	j += ",\"counts\":{";
+	AppendInt(j, "npc",           nNpc);
+	j += ',';  AppendInt(j, "npcAlive",     nAliveNpc);
+	j += ',';  AppendInt(j, "monster",      nMonster);
+	j += ',';  AppendInt(j, "monsterAlive", nAliveMonster);
+	j += ',';  AppendInt(j, "beast",        nBeast);
+	j += ',';  AppendInt(j, "prop",         nProp);
+	j += ',';  AppendInt(j, "pickup",       nPickup);
+	j += '}';
+
+	j += ",\"monsterByKind\":{";
+
+	for (int i = 0; i < 3; ++i)
+	{
+		if (i > 0)
+			j += ',';
+
+		AppendInt(j, MonsterName(i), byKind[i]);
+	}
+
+	j += '}';
+
+	j += ",\"player\":{";
+	AppendNum(j, "x", (m_Player != 0) ? m_Player->WorldX() : 0.0f, 1);
+	j += ',';  AppendNum(j, "y", (m_Player != 0) ? m_Player->WorldY() : 0.0f, 1);
+	j += ',';  AppendInt(j, "hp",    m_Stats.hp);
+	j += ',';  AppendInt(j, "maxHp", m_Stats.maxHp);
+	j += ',';  AppendInt(j, "level", m_Stats.level);
+	j += ',';  AppendInt(j, "kills", m_Killed);
+	j += ',';  AppendBool(j, "outlaw", (m_Player != 0) && m_Player->outlaw);
+	j += '}';
+
+	// ── 지역별 ──
+	j += ",\"districts\":[";
+
+	for (int i = 0; i <= DISTRICT_COUNT; ++i)
+	{
+		if (i > 0)
+			j += ',';
+
+		j += "{\"name\":";
+		AppendJsonString(j, DistrictName(i));
+
+		if (i < DISTRICT_COUNT)
+		{
+			float dx, dy, dr;
+			DistrictPos(i, dx, dy, dr);
+
+			j += ',';  AppendNum(j, "x", dx, 1);
+			j += ',';  AppendNum(j, "y", dy, 1);
+			j += ',';  AppendNum(j, "r", dr, 1);
+			j += ',';  AppendBool(j, "village", i < VILLAGE_COUNT);
+		}
+
+		int cnt = agg[i].npc;
+
+		j += ',';  AppendInt(j, "npc",     agg[i].npc);
+		j += ',';  AppendInt(j, "alive",   agg[i].alive);
+		j += ',';  AppendInt(j, "monster", agg[i].monster);
+		j += ',';  AppendInt(j, "hostile", agg[i].hostile);
+
+		j += ',';  AppendNum(j, "avgFear",       (cnt > 0) ? agg[i].fear       / cnt : 0.0f, 2);
+		j += ',';  AppendNum(j, "avgAggression", (cnt > 0) ? agg[i].aggression / cnt : 0.0f, 2);
+
+		// 마을만 가지는 것 — 공포도와 아는 소문. 길목 야영지와 들판에는 없다.
+		if (i < VILLAGE_COUNT)
+		{
+			int known = 0;
+
+			for (int k = 0; k < KNOWN_CAP; ++k)
+				if (m_VillageKnown[i][k] != 0)
+					++known;
+
+			j += ',';  AppendInt(j, "fear",  m_Hidden.fear[i]);
+			j += ',';  AppendInt(j, "known", known);
+			j += ',';  AppendStr(j, "style", StyleName(VILLAGES[i].style));
+		}
+
+		j += '}';
+	}
+
+	j += ']';
+
+	// ── 사건 ──
+	j += ",\"events\":[";
+
+	for (int i = 0; i < EventLog::Count(); ++i)
+	{
+		const WorldEvent& e = EventLog::At(i);
+
+		if (i > 0)
+			j += ',';
+
+		j += '{';
+
+		AppendNum(j, "t", e.t, 1);
+		j += ',';  AppendStr(j, "kind", EventKindName(e.kind));
+
+		j += ",\"actor\":";
+		AppendJsonString(j, e.actor);
+
+		j += ",\"target\":";
+		AppendJsonString(j, e.target);
+
+		int ed = DistrictAt(e.x, e.y);
+
+		j += ",\"district\":";
+		AppendJsonString(j, DistrictName(ed));
+
+		j += ',';  AppendNum(j, "x", e.x, 1);
+		j += ',';  AppendNum(j, "y", e.y, 1);
+
+		j += ',';  AppendInt(j, "fear",  e.fear);
+		j += ',';  AppendInt(j, "choir", e.choir);
+		j += ',';  AppendInt(j, "stir",  e.stir);
+
+		j += '}';
+	}
+
+	j += ']';
+
+	// ── 추이 ──
+	j += ",\"history\":[";
+
+	for (size_t i = 0; i < m_History.size(); ++i)
+	{
+		const Sample& h = m_History[i];
+
+		if (i > 0)
+			j += ',';
+
+		j += '{';
+
+		AppendNum(j, "t", h.t, 1);
+		j += ',';  AppendInt(j, "fear",    h.fear);
+		j += ',';  AppendInt(j, "choir",   h.choir);
+		j += ',';  AppendInt(j, "stir",    h.stir);
+		j += ',';  AppendInt(j, "npc",     h.npcAlive);
+		j += ',';  AppendInt(j, "monster", h.monsterAlive);
+
+		j += '}';
+	}
+
+	j += ']';
+
+	j += ",\"npcs\":[";
+	j += npcs;
+	j += "]}";
+
+	Monitor::SetSnapshot(j.c_str());
+}
+
+
+void Game::SpawnWildlife()
+{
+	// 마을에서 떨어진 빈 땅에 흩어 놓는다. 호수 근처에는 두지 않는다 —
+	// 짐승이 물가를 피한다는 것 자체가 마을 사람들의 증언과 맞물린다.
+	unsigned int seed  = 0xC0FFEEu;
+	int          made  = 0;
+	int          guard = 0;
+
+	while (made < BEAST_COUNT && guard < 4000)
+	{
+		++guard;
+
+		seed = seed * 1664525u + 1013904223u;
+		float a = (float)((seed >> 8) % 6283) * 0.001f;
+
+		seed = seed * 1664525u + 1013904223u;
+		float d = 20.0f + (float)((seed >> 8) % 2600) * 0.01f;
+
+		float bx = VILLAGE_CX + cosf(a) * d;
+		float by = VILLAGE_CY + sinf(a) * d;
+
+		if (bx < 4.0f || by < 4.0f || bx > MAP_W - 4.0f || by > MAP_H - 4.0f)
+			continue;
+
+		if (Dist(bx, by, SIGIL_X, SIGIL_Y) < 22.0f)
+			continue;
+
+		if (!m_World.IsOpenGround(bx, by))
+			continue;
+
+		int kind = (made % 4 == 0) ? BEAST_CROW
+		         : (made % 4 == 2) ? BEAST_WOLF
+		                           : BEAST_DEER;
+
+		BeastActor* b = new BeastActor(kind);
+
+		b->SetHome(bx, by);
+		b->SetSeed((float)made * 2.3f);
+
+		m_Scene.Add(b);
+
+		++made;
+	}
+}
+
+void Game::BuildLights()
+{
+	// 매 프레임 오브젝트를 훑지 않도록 미리 뽑아 둔다.
+	m_Lights.clear();
+
+	const std::vector<WorldObject>& objs = m_World.Objects();
+
+	for (size_t i = 0; i < objs.size(); ++i)
+	{
+		const WorldObject& o = objs[i];
+
+		if (o.type == OBJ_CAMPFIRE)
+		{
+			LightSource l = { o.x, o.y, 1.00f, 0.58f, 0.24f, 210.0f, 0.55f, true };
+			m_Lights.push_back(l);
+		}
+		else if (o.type == OBJ_LANTERN)
+		{
+			LightSource l = { o.x, o.y, 1.00f, 0.74f, 0.36f, 120.0f, 0.34f, true };
+			m_Lights.push_back(l);
+		}
+		else if (o.type == OBJ_INN || o.type == OBJ_HOUSE || o.type == OBJ_CHAPEL)
+		{
+			LightSource l = { o.x, o.y + 0.6f, 0.98f, 0.72f, 0.36f, 92.0f, 0.16f, false };
+			m_Lights.push_back(l);
+		}
+	}
+}
+
+void Game::BuildVillageScene()
+{
+	m_Level = LEVEL_VILLAGE;
+	Prof::SetLabel("village");
+
+	m_World.Generate();
+
+	// 레벨이 바뀌면 사건과 추이도 끊는다. 폐허에서 죽은 기록이
+	// 마을 타임라인에 섞이면 읽을 수 없는 로그가 된다.
+	EventLog::Clear();
+	m_History.clear();
+
+	m_WasVigilante      = m_Hidden.VigilanteActive();
+	m_WasChoirKilling   = m_Hidden.ChoirKilling();
+	m_WasMonstersRising = m_Hidden.MonstersRising();
+
+	// Scene::Clear 가 기존 액터를 전부 지우므로, 붙들고 있던 포인터도 함께 버린다.
+	m_Scene.Clear();
+	m_Player = 0;
+	m_Sigil  = 0;
+
+	m_FocusNpc   = 0;
+	m_FocusSigil = false;
+	m_TalkingNpc = 0;
+
+	SpawnPropsFromWorld();
+	SpawnVillagers();
+	SpawnVillageMonsters();
+	SpawnWildlife();
+	BuildLights();
+
+	m_Player = new PlayerActor();
+	m_Player->x = m_World.SpawnX();
+	m_Player->y = m_World.SpawnY();
+
+	// 마을 바깥에도 몬스터와 산적이 있다. 이제 여기서도 칼을 쓴다.
+	m_Player->combatEnabled = true;
+	m_Scene.Add(m_Player);
+
+	m_CamReady = false;
+}
+
 void Game::Init(Renderer* renderer, int windowW, int windowH)
 {
 	m_R    = renderer;
 	m_WinW = windowW;
 	m_WinH = windowH;
 
-	m_World.Generate();
+	// 모델은 첫 실행에서만 절차적으로 굽고, 이후에는 캐시 파일에서 읽는다.
+	m_Models.LoadOrBuild("models.cache");
 
-	// ── 플레이어 ──
-	m_Player.x  = SPAWN_X;
-	m_Player.y  = SPAWN_Y;
-	m_Player.vx = 0.0f;
-	m_Player.vy = 0.0f;
+	// GL 컨텍스트가 선 뒤라야 버퍼를 올릴 수 있다.
+	m_Meshes.LoadAll(*renderer);
 
-	m_Player.walkPhase  = 0.0f;
-	m_Player.walkAmount = 0.0f;
-	m_Player.bobPhase   = 0.0f;
-	m_Player.facing     = 1;
+	m_Stats.Reset();
 
-	// ── NPC ──
-	struct NpcDef
-	{
-		const wchar_t* name;
-		float x, y;
-		int   set;
-		int   witness;
-		int   look;
-		float wander;
-	};
-
-	static const NpcDef defs[NPC_COUNT] =
-	{
-		{ L"미렌",   36.8f, 44.0f,  0, -1,  0, 0.7f },   // 게시판 — 의뢰인
-		{ L"호드",   30.0f, 57.0f,  4,  0,  1, 1.8f },   // 밭
-		{ L"펠",     49.2f, 48.0f,  5,  1,  2, 1.0f },   // 자기 집 앞
-		{ L"타마",   35.5f, 37.4f,  6,  2,  3, 1.5f },   // 여관 앞
-		{ L"고렌",   46.0f, 35.6f,  7, -1,  4, 0.9f },   // 대장간
-		{ L"닙",     41.5f, 45.6f,  8, -1,  5, 2.6f },   // 광장
-		{ L"보스크", 42.6f, 41.0f,  9, -1,  6, 1.6f },   // 모닥불 옆
-		{ L"에드라", 36.5f, 30.2f, 14, -1,  7, 1.0f },   // 예배당
-		{ L"마르타", 31.0f, 36.8f, 15, -1,  8, 1.1f },   // 여관
-		{ L"콜름",   40.0f, 28.5f, 16, -1,  9, 1.3f },   // 북문
-		{ L"위나",   30.2f, 42.2f, 17, -1, 10, 1.4f },   // 서쪽 골목
-		{ L"도른",   50.0f, 42.2f, 18, -1, 11, 1.4f },   // 동쪽 골목
-		{ L"셀비",   43.2f, 46.6f, 19, -1, 12, 2.6f },   // 광장
-		{ L"하르윈", 41.6f, 52.6f, 20, -1, 13, 0.8f },   // 남쪽
-	};
-
-	m_Npcs.clear();
-
-	for (int i = 0; i < NPC_COUNT; ++i)
-	{
-		Npc n;
-
-		n.name        = defs[i].name;
-		n.dialogueSet = defs[i].set;
-		n.witnessId   = defs[i].witness;
-		n.look        = defs[i].look;
-		n.talked      = false;
-		n.wander      = defs[i].wander;
-
-		// 배치 좌표가 건물에 물리면 주변 빈자리로 밀어낸다.
-		float px = defs[i].x;
-		float py = defs[i].y;
-		FindFreeSpot(px, py, BODY_RADIUS);
-
-		n.homeX = n.targetX = px;
-		n.homeY = n.targetY = py;
-		n.waitTimer = 1.0f + (float)i * 0.4f;
-
-		n.c.x  = px;
-		n.c.y  = py;
-		n.c.vx = 0.0f;
-		n.c.vy = 0.0f;
-
-		n.c.walkPhase  = (float)i * 0.9f;
-		n.c.walkAmount = 0.0f;
-		n.c.bobPhase   = (float)i * 1.3f;
-		n.c.facing     = 1;
-
-		m_Npcs.push_back(n);
-	}
-
-	// ── 야생 짐승 ──
-	// 마을에서 떨어진 빈 땅에 흩어 놓는다. 호수 근처에는 두지 않는다 —
-	// 짐승이 물가를 피한다는 것 자체가 마을 사람들의 증언과 맞물린다.
-	m_Beasts.clear();
-
-	{
-		unsigned int seed  = 0xC0FFEEu;
-		int          guard = 0;
-
-		while ((int)m_Beasts.size() < BEAST_COUNT && guard < 4000)
-		{
-			++guard;
-
-			seed = seed * 1664525u + 1013904223u;
-			float a = (float)((seed >> 8) % 6283) * 0.001f;
-
-			seed = seed * 1664525u + 1013904223u;
-			float d = 20.0f + (float)((seed >> 8) % 2600) * 0.01f;
-
-			float bx = VILLAGE_CX + cosf(a) * d;
-			float by = VILLAGE_CY + sinf(a) * d;
-
-			if (bx < 4.0f || by < 4.0f || bx > MAP_W - 4.0f || by > MAP_H - 4.0f)
-				continue;
-
-			if (Dist(bx, by, SIGIL_X, SIGIL_Y) < 22.0f)
-				continue;
-
-			if (!m_World.IsOpenGround(bx, by))
-				continue;
-
-			Beast b;
-			int   i = (int)m_Beasts.size();
-
-			b.kind = (i % 4 == 0) ? BEAST_CROW
-			       : (i % 4 == 1) ? BEAST_DEER
-			       : (i % 4 == 2) ? BEAST_WOLF
-			                      : BEAST_DEER;
-
-			b.homeX = b.targetX = bx;
-			b.homeY = b.targetY = by;
-
-			b.waitTimer = (float)(i % 5) * 0.8f;
-			b.alert     = 0.0f;
-			b.speed     = (b.kind == BEAST_WOLF) ? 2.2f : (b.kind == BEAST_DEER ? 2.6f : 1.6f);
-
-			b.c.x  = bx;
-			b.c.y  = by;
-			b.c.vx = 0.0f;
-			b.c.vy = 0.0f;
-
-			b.c.walkPhase  = (float)i;
-			b.c.walkAmount = 0.0f;
-			b.c.bobPhase   = (float)i * 0.7f;
-			b.c.facing     = 1;
-
-			m_Beasts.push_back(b);
-		}
-	}
-
-	// ── 광원 목록 ──
-	// 매 프레임 오브젝트를 훑지 않도록 미리 뽑아 둔다.
-	m_Lights.clear();
-
-	{
-		const std::vector<WorldObject>& objs = m_World.Objects();
-
-		for (size_t i = 0; i < objs.size(); ++i)
-		{
-			const WorldObject& o = objs[i];
-
-			if (o.type == OBJ_CAMPFIRE)
-			{
-				LightSource l = { o.x, o.y, 1.00f, 0.58f, 0.24f, 210.0f, 0.55f, true };
-				m_Lights.push_back(l);
-			}
-			else if (o.type == OBJ_LANTERN)
-			{
-				LightSource l = { o.x, o.y, 1.00f, 0.74f, 0.36f, 120.0f, 0.34f, true };
-				m_Lights.push_back(l);
-			}
-			else if (o.type == OBJ_INN || o.type == OBJ_HOUSE || o.type == OBJ_CHAPEL)
-			{
-				LightSource l = { o.x, o.y + 0.6f, 0.98f, 0.72f, 0.36f, 92.0f, 0.16f, false };
-				m_Lights.push_back(l);
-			}
-		}
-	}
+	BuildVillageScene();
 
 	// ── 분위기 입자 ──
 	m_Motes.resize(MOTE_COUNT);
@@ -500,7 +1669,7 @@ void Game::Init(Renderer* renderer, int windowW, int windowH)
 		m.kind = 0;
 	}
 
-	m_Draws.reserve(4096);
+	m_Query.reserve(64);
 }
 
 void Game::Resize(int windowW, int windowH)
@@ -511,61 +1680,179 @@ void Game::Resize(int windowW, int windowH)
 
 
 // ─────────────────────────────────────────────────────────────────────────
+//  컨텍스트
+// ─────────────────────────────────────────────────────────────────────────
+
+UpdateContext Game::MakeUpdateContext()
+{
+	UpdateContext ctx;
+
+	ctx.world  = &m_World;
+	ctx.scene  = &m_Scene;
+	ctx.stats  = &m_Stats;
+	ctx.player = m_Player;
+
+	ctx.hidden = &m_Hidden;
+
+	ctx.time    = m_Time;
+	ctx.playerX = (m_Player != 0) ? m_Player->WorldX() : 0.0f;
+	ctx.playerY = (m_Player != 0) ? m_Player->WorldY() : 0.0f;
+
+	ctx.paused = m_DialogueOpen || m_StatsOpen;
+
+	// 밤낮 주기는 아직 없다. 생기면 여기서 넘긴다 (§14-7 기회 점수).
+	ctx.night = false;
+
+	return ctx;
+}
+
+RenderContext Game::MakeRenderContext(float ox, float oy)
+{
+	RenderContext ctx;
+
+	ctx.r      = m_R;
+	ctx.models = &m_Models;
+	ctx.meshes = &m_Meshes;
+
+	ctx.originX = ox;
+	ctx.originY = oy;
+	ctx.time    = m_Time;
+
+	ctx.viewX = (m_Player != 0) ? m_Player->WorldX() : 0.0f;
+	ctx.viewY = (m_Player != 0) ? m_Player->WorldY() : 0.0f;
+
+	ctx.winW = m_WinW;
+	ctx.winH = m_WinH;
+
+	return ctx;
+}
+
+
+// ─────────────────────────────────────────────────────────────────────────
 //  갱신
 // ─────────────────────────────────────────────────────────────────────────
 
-void Game::StepAnim(Character& c, float dt, bool moving)
-{
-	float target = moving ? 1.0f : 0.0f;
-
-	c.walkAmount += (target - c.walkAmount) * Clamp01(dt * 9.0f);
-
-	if (moving)
-		c.walkPhase += dt * 9.0f;
-}
-
 void Game::Update(float dt)
 {
+	PROF_SCOPE(PROF_UPDATE);
+
 	m_Time += dt;
 
-	if (m_TitleTimer > 0.0f) m_TitleTimer -= dt;
-	if (m_ToastTimer > 0.0f) m_ToastTimer -= dt;
-	if (m_EndTimer  >= 0.0f) m_EndTimer  += dt;
+	if (m_TitleTimer   > 0.0f) m_TitleTimer   -= dt;
+	if (m_ToastTimer   > 0.0f) m_ToastTimer   -= dt;
+	if (m_LevelUpTimer > 0.0f) m_LevelUpTimer -= dt;
+	if (m_RuinIntro    > 0.0f) m_RuinIntro    -= dt;
+	if (m_EndTimer    >= 0.0f) m_EndTimer     += dt;
 
 	if (Input::Pressed('j'))
 		m_JournalOpen = !m_JournalOpen;
 
+	if (Input::Pressed('c'))
+		m_StatsOpen = !m_StatsOpen;
+
+	// 개발용 — 1레벨을 바로 오간다. 튜토리얼을 매번 지나지 않아도 되게.
+	if (Input::Pressed('0'))
+	{
+		if (m_Level == LEVEL_VILLAGE)
+			EnterRuin((unsigned int)(m_Time * 997.0f) + 12345u);
+		else
+			ReturnToVillage();
+	}
+
+	// ── 대화 / 상호작용 ──
 	if (m_DialogueOpen)
 	{
-		// 대화 중에는 이동을 멈춘다.
-		m_Player.vx = 0.0f;
-		m_Player.vy = 0.0f;
-		StepAnim(m_Player, dt, false);
-
 		if (Input::Pressed('e') || Input::Pressed(' '))
 			AdvanceDialogue();
 	}
 	else
 	{
-		UpdatePlayer(dt);
 		UpdateInteraction();
 
 		if (Input::Pressed('e'))
 		{
-			if (m_FocusNpc >= 0)
+			if (m_FocusNpc != 0)
 				StartDialogue(DialogueSetForNpc(m_FocusNpc), m_FocusNpc);
 			else if (m_FocusSigil)
-				StartDialogue(DialogueSetForSigil(), -1);
+				StartDialogue(DialogueSetForSigil(), 0);
 		}
 	}
 
-	UpdateNpcs(dt);
-	UpdateBeasts(dt);
-	UpdateMotes(dt);
+	// 전투가 마을에도 열렸으므로 회복약·능력치 분배도 레벨을 가리지 않는다.
+	UpdateRuinInput();
+
+	// ── 씬 ──
+	UpdateContext ctx = MakeUpdateContext();
+
+	m_Scene.Update(dt, ctx);
+
+	{
+		PROF_SCOPE(PROF_UPD_PICKUP);
+		CollectPickups();
+	}
+
+	// Reap 이 지우기 전에 Game 쪽 포인터도 내려놓는다.
+	// 상호작용 대상은 Update 앞에서 정해지고 UI 는 Reap 뒤에 그려서,
+	// 그사이 대상이 죽으면 지워진 액터의 이름을 읽게 된다.
+	if (m_FocusNpc != 0 && !m_FocusNpc->alive)
+		m_FocusNpc = 0;
+
+	if (m_TalkingNpc != 0 && !m_TalkingNpc->alive)
+	{
+		m_TalkingNpc   = 0;
+		m_DialogueOpen = false;
+	}
+
+	m_Scene.Reap();
+
+	{
+		PROF_SCOPE(PROF_UPD_MOTES);
+		UpdateMotes(dt);
+	}
+
+	// 공포는 가만두면 가라앉는다 (§13-2 — 마르타 생존 일일 −1, 순찰 일일 −2).
+	// 밤낮 주기가 없어서 실시간으로 대신한다. 이게 없으면 수치가 한 방향으로만
+	// 쌓여서, 한 번 오른 공포도가 영영 안 내려간다.
+	m_FearDecay -= dt;
+
+	if (m_FearDecay <= 0.0f)
+	{
+		m_FearDecay = 12.0f;
+
+		for (int v = 0; v < VILLAGE_COUNT; ++v)
+			if (m_Hidden.fear[v] > 0)
+				--m_Hidden.fear[v];
+	}
+
+	m_MonitorTimer -= dt;
+
+	if (m_MonitorTimer <= 0.0f)
+	{
+		m_MonitorTimer = 0.5f;
+		PushMonitorSnapshot();
+	}
+
+	if (m_Player != 0)
+	{
+		m_Killed = m_Player->kills;
+
+		// 신호는 읽은 쪽이 내린다. 액터가 스스로 지우면 몬스터가 먼저 갱신된
+		// 프레임에서 신호가 한 번도 읽히지 않고 사라진다.
+		if (m_Player->respawned)
+		{
+			m_Player->respawned = false;
+
+			m_CamReady = false;
+			Toast(L"정신을 잃었다 — 입구에서 깨어난다");
+		}
+	}
 
 	// ── 카메라 — 플레이어를 부드럽게 따라간다 ──
-	float targetCamX = IsoScreenX(m_Player.x, m_Player.y);
-	float targetCamY = IsoScreenY(m_Player.x, m_Player.y);
+	float px = (m_Player != 0) ? m_Player->WorldX() : 0.0f;
+	float py = (m_Player != 0) ? m_Player->WorldY() : 0.0f;
+
+	float targetCamX = IsoScreenX(px, py);
+	float targetCamY = IsoScreenY(px, py);
 
 	if (!m_CamReady)
 	{
@@ -582,284 +1869,94 @@ void Game::Update(float dt)
 		m_CamY += (targetCamY - m_CamY) * k;
 	}
 
-	// ── 비석에 가까울수록 화면이 무거워진다 ──
-	float d      = Dist(m_Player.x, m_Player.y, SIGIL_X, SIGIL_Y);
-	float target = 1.0f - Clamp01((d - 5.0f) / 22.0f);
+	// ── 화면의 무게 ──
+	float target = 0.55f;   // 폐허는 항상 무겁다
 
-	// 동전을 쥔 뒤로는 완전히 걷히지 않는다.
-	if (m_HasCoin && target < 0.22f)
-		target = 0.22f;
+	if (m_Level == LEVEL_VILLAGE)
+	{
+		// 마을에서는 비석에 가까울수록 무거워진다.
+		float d = Dist(px, py, SIGIL_X, SIGIL_Y);
+		target  = 1.0f - Clamp01((d - 5.0f) / 22.0f);
+
+		// 동전을 쥔 뒤로는 완전히 걷히지 않는다.
+		if (m_HasCoin && target < 0.22f)
+			target = 0.22f;
+	}
 
 	m_Dread += (target - m_Dread) * Clamp01(dt * 1.8f);
 }
 
-void Game::MoveWithCollision(Character& c, float dx, float dy, float radius)
-{
-	// 축을 나눠 처리해야 벽을 따라 미끄러진다.
-	if (dx != 0.0f && !m_World.Blocked(c.x + dx, c.y, radius))
-		c.x += dx;
-
-	if (dy != 0.0f && !m_World.Blocked(c.x, c.y + dy, radius))
-		c.y += dy;
-}
-
-void Game::UpdatePlayer(float dt)
-{
-	float ix = 0.0f;
-	float iy = 0.0f;
-
-	// 쿼터뷰에서는 화면 기준으로 걷는 느낌이 자연스럽다.
-	// W = 화면 위쪽 = 월드 (-x, -y)
-	if (Input::Held('w')) { ix -= 1.0f; iy -= 1.0f; }
-	if (Input::Held('s')) { ix += 1.0f; iy += 1.0f; }
-	if (Input::Held('a')) { ix -= 1.0f; iy += 1.0f; }
-	if (Input::Held('d')) { ix += 1.0f; iy -= 1.0f; }
-
-	float len    = sqrtf(ix * ix + iy * iy);
-	bool  moving = false;
-
-	if (len > 0.0001f)
-	{
-		ix /= len;
-		iy /= len;
-
-		float beforeX = m_Player.x;
-		float beforeY = m_Player.y;
-
-		MoveWithCollision(m_Player, ix * PLAYER_SPEED * dt, iy * PLAYER_SPEED * dt, BODY_RADIUS);
-
-		m_Player.vx = m_Player.x - beforeX;
-		m_Player.vy = m_Player.y - beforeY;
-
-		moving = (fabsf(m_Player.vx) + fabsf(m_Player.vy)) > 0.0002f;
-
-		float screenDir = IsoScreenX(ix, iy);
-
-		if (screenDir >  0.01f) m_Player.facing =  1;
-		if (screenDir < -0.01f) m_Player.facing = -1;
-	}
-	else
-	{
-		m_Player.vx = 0.0f;
-		m_Player.vy = 0.0f;
-	}
-
-	StepAnim(m_Player, dt, moving);
-}
-
-void Game::UpdateNpcs(float dt)
-{
-	for (size_t i = 0; i < m_Npcs.size(); ++i)
-	{
-		Npc& n = m_Npcs[i];
-
-		// 말을 거는 중이면 가만히 서서 플레이어 쪽을 본다.
-		if (m_DialogueOpen && m_TalkingNpc == (int)i)
-		{
-			n.c.vx = 0.0f;
-			n.c.vy = 0.0f;
-			StepAnim(n.c, dt, false);
-
-			float sd = IsoScreenX(m_Player.x - n.c.x, m_Player.y - n.c.y);
-
-			if (sd >  0.01f) n.c.facing =  1;
-			if (sd < -0.01f) n.c.facing = -1;
-
-			continue;
-		}
-
-		// 집 주변을 배회한다.
-		n.waitTimer -= dt;
-
-		if (n.waitTimer <= 0.0f)
-		{
-			float a = (float)((i * 37 + (int)(m_Time * 10.0f)) % 628) * 0.01f;
-			float r = n.wander * (0.35f + 0.65f * ((float)((i * 53 + (int)m_Time) % 100) / 100.0f));
-
-			n.targetX = n.homeX + cosf(a) * r;
-			n.targetY = n.homeY + sinf(a) * r;
-
-			n.waitTimer = 2.4f + (float)((i * 17) % 6);
-		}
-
-		float dx = n.targetX - n.c.x;
-		float dy = n.targetY - n.c.y;
-		float d  = sqrtf(dx * dx + dy * dy);
-
-		bool moving = false;
-
-		if (d > 0.12f)
-		{
-			float step = NPC_SPEED * dt;
-			float mx   = dx / d * step;
-			float my   = dy / d * step;
-
-			float beforeX = n.c.x;
-			float beforeY = n.c.y;
-
-			MoveWithCollision(n.c, mx, my, BODY_RADIUS * 0.8f);
-
-			n.c.vx = n.c.x - beforeX;
-			n.c.vy = n.c.y - beforeY;
-
-			moving = (fabsf(n.c.vx) + fabsf(n.c.vy)) > 0.0001f;
-
-			// 벽에 막혀 제자리면 다음 목적지를 새로 뽑는다.
-			if (!moving)
-				n.waitTimer = 0.0f;
-
-			float screenDir = IsoScreenX(mx, my);
-
-			if (screenDir >  0.001f) n.c.facing =  1;
-			if (screenDir < -0.001f) n.c.facing = -1;
-		}
-		else
-		{
-			n.c.vx = 0.0f;
-			n.c.vy = 0.0f;
-		}
-
-		StepAnim(n.c, dt, moving);
-	}
-}
-
-void Game::UpdateBeasts(float dt)
-{
-	for (size_t i = 0; i < m_Beasts.size(); ++i)
-	{
-		Beast& b = m_Beasts[i];
-
-		float toPlayer = Dist(b.c.x, b.c.y, m_Player.x, m_Player.y);
-
-		// 종마다 사람을 의식하는 거리가 다르다.
-		float notice = (b.kind == BEAST_DEER) ? 13.0f
-		             : (b.kind == BEAST_WOLF) ? 10.0f
-		                                      : 7.0f;
-
-		float wantAlert = Clamp01((notice - toPlayer) / notice);
-		b.alert += (wantAlert - b.alert) * Clamp01(dt * 2.5f);
-
-		bool fleeing = false;
-
-		if (toPlayer < notice * 0.62f && b.kind != BEAST_WOLF)
-		{
-			// 사슴과 까마귀는 달아난다.
-			float dx = b.c.x - m_Player.x;
-			float dy = b.c.y - m_Player.y;
-			float d  = sqrtf(dx * dx + dy * dy);
-
-			if (d > 0.01f)
-			{
-				b.targetX = b.c.x + dx / d * 7.0f;
-				b.targetY = b.c.y + dy / d * 7.0f;
-
-				fleeing = true;
-			}
-		}
-		else if (toPlayer < notice * 0.45f && b.kind == BEAST_WOLF)
-		{
-			// 늑대는 물러서되 등을 보이지 않는다 — 아주 가까울 때만 거리를 벌린다.
-			float dx = b.c.x - m_Player.x;
-			float dy = b.c.y - m_Player.y;
-			float d  = sqrtf(dx * dx + dy * dy);
-
-			if (d > 0.01f)
-			{
-				b.targetX = b.c.x + dx / d * 3.5f;
-				b.targetY = b.c.y + dy / d * 3.5f;
-			}
-		}
-		else
-		{
-			b.waitTimer -= dt;
-
-			if (b.waitTimer <= 0.0f)
-			{
-				float a = (float)((i * 53 + (int)(m_Time * 13.0f)) % 628) * 0.01f;
-				float r = 2.0f + (float)((i * 31 + (int)m_Time) % 60) * 0.09f;
-
-				b.targetX = b.homeX + cosf(a) * r;
-				b.targetY = b.homeY + sinf(a) * r;
-
-				b.waitTimer = 2.0f + (float)((i * 11) % 7);
-			}
-		}
-
-		float dx = b.targetX - b.c.x;
-		float dy = b.targetY - b.c.y;
-		float d  = sqrtf(dx * dx + dy * dy);
-
-		bool moving = false;
-
-		if (d > 0.15f)
-		{
-			float speed = b.speed * (fleeing ? 2.0f : (0.55f + b.alert * 0.5f));
-			float step  = speed * dt;
-			float mx    = dx / d * step;
-			float my    = dy / d * step;
-
-			float beforeX = b.c.x;
-			float beforeY = b.c.y;
-
-			MoveWithCollision(b.c, mx, my, BODY_RADIUS * 0.7f);
-
-			b.c.vx = b.c.x - beforeX;
-			b.c.vy = b.c.y - beforeY;
-
-			moving = (fabsf(b.c.vx) + fabsf(b.c.vy)) > 0.0001f;
-
-			if (!moving)
-				b.waitTimer = 0.0f;
-
-			float screenDir = IsoScreenX(mx, my);
-
-			if (screenDir >  0.001f) b.c.facing =  1;
-			if (screenDir < -0.001f) b.c.facing = -1;
-		}
-		else
-		{
-			b.c.vx = 0.0f;
-			b.c.vy = 0.0f;
-		}
-
-		// 걷기 위상은 종마다 속도가 다르다.
-		float target = moving ? 1.0f : 0.0f;
-		b.c.walkAmount += (target - b.c.walkAmount) * Clamp01(dt * 9.0f);
-
-		if (moving)
-			b.c.walkPhase += dt * (b.kind == BEAST_CROW ? 13.0f : 11.0f);
-	}
-}
-
 void Game::UpdateInteraction()
 {
-	m_FocusNpc   = -1;
+	m_FocusNpc   = 0;
 	m_FocusSigil = false;
 
-	float best = TALK_RANGE;
+	// 폐허에는 말 걸 상대도 비석도 없다.
+	if (m_Level == LEVEL_RUIN || m_Player == 0)
+		return;
 
-	for (size_t i = 0; i < m_Npcs.size(); ++i)
+	float px = m_Player->WorldX();
+	float py = m_Player->WorldY();
+
+	// 변수 이름을 near 로 두면 안 된다 — <windows.h> 가 near / far 를
+	// 빈 매크로로 정의해 두어서 선언문이 통째로 깨진다. DrawText 와 같은 함정이다.
+	Actor* nearest = m_Scene.FindNearest(px, py, TALK_RANGE, ACTOR_NPC);
+
+	float bestD = TALK_RANGE;
+
+	if (nearest != 0)
 	{
-		float d = Dist(m_Player.x, m_Player.y, m_Npcs[i].c.x, m_Npcs[i].c.y);
-
-		if (d < best)
-		{
-			best = d;
-			m_FocusNpc = (int)i;
-		}
+		m_FocusNpc = (NpcActor*)nearest;
+		bestD = Dist(px, py, nearest->WorldX(), nearest->WorldY());
 	}
 
-	float ds = Dist(m_Player.x, m_Player.y, SIGIL_X, SIGIL_Y);
-
-	if (ds < best)
+	// 비석이 더 가까우면 그쪽이 이긴다.
+	if (Dist(px, py, SIGIL_X, SIGIL_Y) < bestD)
 	{
-		m_FocusNpc   = -1;
+		m_FocusNpc   = 0;
 		m_FocusSigil = true;
+	}
+}
+
+void Game::CollectPickups()
+{
+	if (m_Player == 0)
+		return;
+
+	m_Scene.QueryNear(m_Player->WorldX(), m_Player->WorldY(),
+	                  PICKUP_RANGE, ACTOR_PICKUP, m_Query);
+
+	for (size_t i = 0; i < m_Query.size(); ++i)
+	{
+		PickupActor* p = (PickupActor*)m_Query[i];
+
+		p->alive = false;
+
+		if (p->PickupKind() == 0)
+		{
+			if (m_Stats.GainXp(p->Value()))
+			{
+				m_LevelUpTimer = 2.6f;
+				Toast(L"레벨이 올랐다 — C 키로 능력치 분배");
+			}
+		}
+		else if (p->PickupKind() == 1)
+		{
+			m_Stats.coins += p->Value();
+		}
+		else
+		{
+			++m_Stats.potions;
+			Toast(L"회복약을 주웠다");
+		}
 	}
 }
 
 void Game::UpdateMotes(float dt)
 {
+	float px = (m_Player != 0) ? m_Player->WorldX() : 0.0f;
+	float py = (m_Player != 0) ? m_Player->WorldY() : 0.0f;
+
 	for (int i = 0; i < (int)m_Motes.size(); ++i)
 	{
 		Mote& m = m_Motes[i];
@@ -872,8 +1969,8 @@ void Game::UpdateMotes(float dt)
 			float a = (float)((i * 71 + (int)(m_Time * 97.0f)) % 628) * 0.01f;
 			float r = 3.0f + (float)((i * 13 + (int)(m_Time * 31.0f)) % 150) * 0.1f;
 
-			m.x = m_Player.x + cosf(a) * r;
-			m.y = m_Player.y + sinf(a) * r;
+			m.x = px + cosf(a) * r;
+			m.y = py + sinf(a) * r;
 			m.z = 0.2f + (float)((i * 29) % 100) * 0.022f;
 
 			m.vx = (((float)((i * 7  + (int)m_Time) % 100) / 100.0f) - 0.5f) * 0.25f;
@@ -884,7 +1981,9 @@ void Game::UpdateMotes(float dt)
 			m.life    = m.maxLife;
 
 			// 위치에 따라 성격이 달라진다.
-			if (Dist(m.x, m.y, SIGIL_X, SIGIL_Y) < 16.0f)
+			if (m_Level == LEVEL_RUIN)
+				m.kind = 1;
+			else if (Dist(m.x, m.y, SIGIL_X, SIGIL_Y) < 16.0f)
 				m.kind = 1;                        // 호수 쪽 — 차가운 재
 			else if (Dist(m.x, m.y, 41.0f, 43.0f) < 5.0f)
 				m.kind = 2;                        // 모닥불 불티
@@ -911,10 +2010,13 @@ void Game::UpdateMotes(float dt)
 //  대화 / 퀘스트
 // ─────────────────────────────────────────────────────────────────────────
 
-int Game::DialogueSetForNpc(int npcIndex) const
+int Game::DialogueSetForNpc(const NpcActor* npc) const
 {
+	if (npc == 0)
+		return 12;
+
 	// 미렌만 진행 단계에 따라 대사가 갈린다.
-	if (npcIndex == 0)
+	if (npc->DialogueSet() == 0)
 	{
 		switch (m_Stage)
 		{
@@ -926,7 +2028,7 @@ int Game::DialogueSetForNpc(int npcIndex) const
 		}
 	}
 
-	return m_Npcs[npcIndex].dialogueSet;
+	return npc->DialogueSet();
 }
 
 int Game::DialogueSetForSigil() const
@@ -937,14 +2039,18 @@ int Game::DialogueSetForSigil() const
 	return 10;
 }
 
-void Game::StartDialogue(int setIndex, int npcIndex)
+void Game::StartDialogue(int setIndex, NpcActor* npc)
 {
 	m_DialogueOpen = true;
 	m_DialogueSet  = setIndex;
 	m_DialogueLine = 0;
-	m_TalkingNpc   = npcIndex;
+	m_TalkingNpc   = npc;
+
+	if (npc != 0)
+		npc->talking = true;
 
 	m_JournalOpen = false;
+	m_StatsOpen   = false;
 }
 
 void Game::AdvanceDialogue()
@@ -956,12 +2062,23 @@ void Game::AdvanceDialogue()
 	if (m_DialogueLine < set.count)
 		return;
 
-	int finished = m_DialogueSet;
+	int       finished = m_DialogueSet;
+	NpcActor* speaker  = m_TalkingNpc;
+
+	if (speaker != 0)
+		speaker->talking = false;
 
 	m_DialogueOpen = false;
 	m_DialogueSet  = -1;
 	m_DialogueLine = 0;
-	m_TalkingNpc   = -1;
+	m_TalkingNpc   = 0;
+
+	// 증인 표시는 방금 대화한 상대에게 직접 남긴다.
+	if (speaker != 0 && speaker->WitnessId() >= 0 && !speaker->talked)
+	{
+		speaker->talked = true;
+		++m_WitnessCount;
+	}
 
 	OnDialogueFinished(finished);
 }
@@ -981,35 +2098,20 @@ void Game::OnDialogueFinished(int setIndex)
 	case 4:
 	case 5:
 	case 6:
-	{
-		int witness = (setIndex == 4) ? 0 : (setIndex == 5 ? 1 : 2);
-
-		for (size_t i = 0; i < m_Npcs.size(); ++i)
-		{
-			if (m_Npcs[i].witnessId != witness || m_Npcs[i].talked)
-				continue;
-
-			m_Npcs[i].talked = true;
-			++m_WitnessCount;
-
-			if (m_WitnessCount >= 3)
-			{
-				if (m_Stage == QS_ASK_VILLAGERS)
-				{
-					m_Stage = QS_GO_TO_SHORE;
-					Toast(L"세 사람의 증언을 모두 들었다 — 호숫가로");
-				}
-			}
-			else if (m_Stage == QS_ASK_VILLAGERS)
-			{
-				Toast(L"증언 기록됨");
-			}
-
+		if (m_Stage != QS_ASK_VILLAGERS)
 			break;
+
+		if (m_WitnessCount >= 3)
+		{
+			m_Stage = QS_GO_TO_SHORE;
+			Toast(L"세 사람의 증언을 모두 들었다 — 호숫가로");
+		}
+		else
+		{
+			Toast(L"증언 기록됨");
 		}
 
 		break;
-	}
 
 	// 비석에서 동전을 얻었다
 	case 11:
@@ -1045,17 +2147,41 @@ void Game::Toast(const wchar_t* text)
 
 void Game::Render()
 {
+	PROF_SCOPE(PROF_RENDER);
+
+	float px = (m_Player != 0) ? m_Player->WorldX() : 0.0f;
+	float py = (m_Player != 0) ? m_Player->WorldY() : 0.0f;
+
 	// ── 씬 : 오프스크린 버퍼에 그린다 ──
 	m_R->BeginScene(0.026f, 0.032f, 0.044f);
 
 	float ox = (float)m_WinW * 0.5f  - m_CamX;
 	float oy = (float)m_WinH * 0.52f - m_CamY;
 
-	Draw::Tiles(*m_R, m_World, ox, oy, m_WinW, m_WinH, m_Time, m_Player.x, m_Player.y);
+	{
+		PROF_SCOPE(PROF_RND_TILES);
+		Draw::Tiles(*m_R, m_World, ox, oy, m_WinW, m_WinH, m_Time, px, py);
+	}
 
-	RenderGroundGlow(ox, oy);
-	RenderSorted(ox, oy);
-	RenderMotes(ox, oy);
+	{
+		PROF_SCOPE(PROF_RND_GLOW);
+		RenderGroundGlow(ox, oy);
+	}
+
+	// 비석 연출은 진행 상태를 따라간다.
+	if (m_Sigil != 0)
+	{
+		m_Sigil->sigilTaken     = m_HasCoin;
+		m_Sigil->sigilHighlight = (m_Stage == QS_GO_TO_SHORE);
+	}
+
+	RenderContext rctx = MakeRenderContext(ox, oy);
+	m_Scene.Render(rctx);
+
+	{
+		PROF_SCOPE(PROF_RND_MOTES);
+		RenderMotes(ox, oy);
+	}
 
 	m_R->EndScene();
 
@@ -1063,17 +2189,23 @@ void Game::Render()
 	m_R->PostProcess(m_Dread, m_Time);
 
 	// ── UI 는 보정 위에 얹는다 ──
-	RenderUI();
+	{
+		PROF_SCOPE(PROF_RND_UI);
+		RenderUI();
+	}
 }
 
 void Game::RenderGroundGlow(float ox, float oy)
 {
+	float px = (m_Player != 0) ? m_Player->WorldX() : 0.0f;
+	float py = (m_Player != 0) ? m_Player->WorldY() : 0.0f;
+
 	// 모닥불 · 등불 · 창문에서 새어 나오는 빛
 	for (size_t i = 0; i < m_Lights.size(); ++i)
 	{
 		const LightSource& l = m_Lights[i];
 
-		if (Dist(l.x, l.y, m_Player.x, m_Player.y) > 34.0f)
+		if (Dist(l.x, l.y, px, py) > 34.0f)
 			continue;
 
 		float sx = ox + IsoScreenX(l.x, l.y);
@@ -1089,13 +2221,14 @@ void Game::RenderGroundGlow(float ox, float oy)
 
 	// 플레이어의 랜턴
 	{
-		float sx = ox + IsoScreenX(m_Player.x, m_Player.y);
-		float sy = oy + IsoScreenY(m_Player.x, m_Player.y);
+		float sx = ox + IsoScreenX(px, py);
+		float sy = oy + IsoScreenY(px, py);
 
 		Draw::LightPool(*m_R, sx, sy, 150.0f, 0.98f, 0.72f, 0.36f, 0.30f);
 	}
 
 	// 비석에서 새어 나오는 빛
+	if (m_Level == LEVEL_VILLAGE)
 	{
 		float sx = ox + IsoScreenX(SIGIL_X, SIGIL_Y);
 		float sy = oy + IsoScreenY(SIGIL_X, SIGIL_Y);
@@ -1106,114 +2239,21 @@ void Game::RenderGroundGlow(float ox, float oy)
 		Draw::LightPool(*m_R, sx, sy, 175.0f, 0.24f, 0.92f, 0.84f,
 		                (0.16f + pulse * 0.10f) * boost);
 	}
-}
 
-void Game::RenderSorted(float ox, float oy)
-{
-	m_Draws.clear();
+	// 경험치 구슬은 스스로 바닥을 밝힌다.
+	m_Scene.QueryNear(px, py, 26.0f, ACTOR_PICKUP, m_Query);
 
-	const std::vector<WorldObject>& objs = m_World.Objects();
-	const float margin = 220.0f;
-
-	// ── 화면에 걸치는 오브젝트만 목록에 올린다 ──
-	for (size_t i = 0; i < objs.size(); ++i)
+	for (size_t i = 0; i < m_Query.size(); ++i)
 	{
-		const WorldObject& o = objs[i];
+		PickupActor* p = (PickupActor*)m_Query[i];
 
-		float sx = ox + IsoScreenX(o.x, o.y);
-		float sy = oy + IsoScreenY(o.x, o.y);
-
-		if (sx < -margin || sx > (float)m_WinW + margin ||
-		    sy < -margin || sy > (float)m_WinH + margin)
+		if (p->PickupKind() != 0)
 			continue;
 
-		Drawable d;
-		d.depth = IsoDepth(o.x, o.y);
-		d.kind  = 0;
-		d.index = (int)i;
+		float sx = ox + IsoScreenX(p->WorldX(), p->WorldY());
+		float sy = oy + IsoScreenY(p->WorldX(), p->WorldY());
 
-		m_Draws.push_back(d);
-	}
-
-	for (size_t i = 0; i < m_Npcs.size(); ++i)
-	{
-		Drawable d;
-		d.depth = IsoDepth(m_Npcs[i].c.x, m_Npcs[i].c.y);
-		d.kind  = 1;
-		d.index = (int)i;
-
-		m_Draws.push_back(d);
-	}
-
-	for (size_t i = 0; i < m_Beasts.size(); ++i)
-	{
-		Drawable d;
-		d.depth = IsoDepth(m_Beasts[i].c.x, m_Beasts[i].c.y);
-		d.kind  = 3;
-		d.index = (int)i;
-
-		m_Draws.push_back(d);
-	}
-
-	{
-		Drawable d;
-		d.depth = IsoDepth(m_Player.x, m_Player.y);
-		d.kind  = 2;
-		d.index = 0;
-
-		m_Draws.push_back(d);
-	}
-
-	// painter's algorithm — 깊이가 작은 것(뒤)부터 그린다.
-	std::sort(m_Draws.begin(), m_Draws.end(), DrawableLess);
-
-	bool highlight = (m_Stage == QS_GO_TO_SHORE);
-
-	for (size_t i = 0; i < m_Draws.size(); ++i)
-	{
-		const Drawable& d = m_Draws[i];
-
-		if (d.kind == 0)
-		{
-			const WorldObject& o = objs[d.index];
-
-			float sx  = ox + IsoScreenX(o.x, o.y);
-			float sy  = oy + IsoScreenY(o.x, o.y);
-			float lit = Draw::LightAt(o.x, o.y, m_Player.x, m_Player.y);
-
-			Draw::Object(*m_R, o, sx, sy, lit, m_Time, m_HasCoin, highlight);
-		}
-		else if (d.kind == 1)
-		{
-			const Npc& n = m_Npcs[d.index];
-
-			float sx  = ox + IsoScreenX(n.c.x, n.c.y);
-			float sy  = oy + IsoScreenY(n.c.x, n.c.y);
-			float lit = Draw::LightAt(n.c.x, n.c.y, m_Player.x, m_Player.y);
-
-			Draw::Person(*m_R, sx, sy, lit, m_Time, LOOKS[n.look],
-			             n.c.facing, n.c.walkPhase, n.c.walkAmount, n.c.bobPhase, false);
-		}
-		else if (d.kind == 3)
-		{
-			const Beast& b = m_Beasts[d.index];
-
-			float sx  = ox + IsoScreenX(b.c.x, b.c.y);
-			float sy  = oy + IsoScreenY(b.c.x, b.c.y);
-			float lit = Draw::LightAt(b.c.x, b.c.y, m_Player.x, m_Player.y);
-
-			Draw::Beast(*m_R, sx, sy, lit, m_Time, b.kind,
-			            b.c.facing, b.c.walkPhase, b.c.walkAmount, b.alert);
-		}
-		else
-		{
-			float sx = ox + IsoScreenX(m_Player.x, m_Player.y);
-			float sy = oy + IsoScreenY(m_Player.x, m_Player.y);
-
-			Draw::Person(*m_R, sx, sy, 1.0f, m_Time, LOOKS[14],
-			             m_Player.facing, m_Player.walkPhase, m_Player.walkAmount,
-			             m_Player.bobPhase, true);
-		}
+		Draw::LightPool(*m_R, sx, sy, 60.0f, 0.26f, 0.90f, 0.86f, 0.18f);
 	}
 }
 
@@ -1268,6 +2308,13 @@ void Game::RenderUI()
 {
 	wchar_t buf[192];
 
+	// 폐허에서는 의뢰 대신 전투 정보를 보여준다.
+	if (m_Level == LEVEL_RUIN)
+	{
+		RenderRuinUI();
+		return;
+	}
+
 	// ── 목표 ──
 	{
 		const float px = 20.0f, py = 20.0f, pw = 420.0f, ph = 64.0f;
@@ -1321,14 +2368,14 @@ void Game::RenderUI()
 
 	// ── 조작 안내 ──
 	m_R->DrawString(20.0f, (float)m_WinH - 16.0f,
-	                L"WASD 이동     E 상호작용     J 일지     Esc 종료",
+	                L"WASD 이동     E 상호작용     J 일지     0 폐허로     Esc 종료",
 	                0.46f, 0.45f, 0.42f, 1.0f, FONT_SMALL);
 
 	// ── 상호작용 프롬프트 ──
-	if (!m_DialogueOpen && (m_FocusNpc >= 0 || m_FocusSigil))
+	if (!m_DialogueOpen && (m_FocusNpc != 0 || m_FocusSigil))
 	{
-		if (m_FocusNpc >= 0)
-			swprintf(buf, 192, L"[E]  %s 에게 말 걸기", m_Npcs[m_FocusNpc].name);
+		if (m_FocusNpc != 0)
+			swprintf(buf, 192, L"[E]  %s 에게 말 걸기", m_FocusNpc->Name());
 		else
 			swprintf(buf, 192, L"[E]  비석 살펴보기");
 
