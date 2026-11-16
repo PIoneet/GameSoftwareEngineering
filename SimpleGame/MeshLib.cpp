@@ -85,8 +85,23 @@ void MeshLibrary::LoadAll(Renderer& r)
 			++matched;
 	}
 
-	printf("[MESH] 메시 %d 개 로드, 오브젝트 %d/%d 종 연결\n",
-	       (int)m_Names.size(), matched, OBJECT_MESH_COUNT);
+	// ── 건물 조립 ──
+	// 칸 수는 기존 충돌 상자가 아니라 건물이 건물처럼 보이는 크기로 정했다.
+	// 상자 쪽을 World.cpp 에서 맞춰 준다.
+	BuildHouse(m_Pieces[OBJ_HOUSE],  2, 1, true);    // 4 x 2 m — cottage_small 과 같다
+	BuildHouse(m_Pieces[OBJ_INN],    3, 2, true);    // 6 x 4 m
+	BuildHouse(m_Pieces[OBJ_CHAPEL], 3, 1, true);    // 6 x 2 m — 긴 신랑
+
+	BuildSingle(m_Pieces[OBJ_WALL], "prop_house_wall_straight");
+
+	int built = 0;
+
+	for (int i = 0; i <= OBJ_RUBBLE; ++i)
+		if (!m_Pieces[i].empty())
+			++built;
+
+	printf("[MESH] 메시 %d 개 로드, 오브젝트 %d/%d 종 연결, 조립물 %d 종\n",
+	       (int)m_Names.size(), matched, OBJECT_MESH_COUNT, built);
 }
 
 void MeshLibrary::LoadFile(Renderer& r, const char* rel)
@@ -126,6 +141,190 @@ int MeshLibrary::Id(const char* name) const
 			return m_Ids[i];
 
 	return -1;
+}
+
+// 2m 모듈을 쌓아 건물 한 채를 만든다.
+//
+// 팩의 blueprint `cottage_small` (2×1 칸) 이 본보기다. 거기서 읽은 규칙:
+//
+//   바닥   (2i, 2j, 0)
+//   긴 벽  y = -1 과 y = 2(D-1)+1 에, 칸마다 하나씩. 먼 쪽은 yaw 180
+//   모서리 네 귀퉁이 기둥
+//   지붕   벽 위(z = 2.4)에 경사 둘이 마주보고, 마루(z = 3.239)가 가운데
+//   박공   양 끝 (x = -1, x = 2(W-1)+1)
+//
+// blueprint 에 없는 것을 하나 더한다 — **짧은 쪽 벽**. 원본은 양 끝이 기둥과
+// 박공뿐이라 뻥 뚫려 있다(헛간이라면 맞겠지만 집으로는 어색하다).
+// 벽 모듈이 2.1m 라 끝의 2m 틈에 90도로 돌려 꽂으면 정확히 맞는다.
+void MeshLibrary::BuildHouse(std::vector<MeshPiece>& out, int modulesX, int modulesY, bool door)
+{
+	const float MODULE   = 2.0f;
+	const float WALL_TOP = 2.4f;     // grid.wall_height_m
+	const float RIDGE    = 3.239f;   // blueprint 가 쓴 값 — 경사 끝이 만나는 높이
+
+	const float HALF = 1.5707963f;
+
+	int   floorM  = Id("prop_house_floor");
+	int   wallM   = Id("prop_house_wall_straight");
+	int   windowM = Id("prop_house_wall_window");
+	int   doorM   = Id("prop_house_wall_door");
+	int   cornerM = Id("prop_house_corner");
+	int   slopeM  = Id("prop_house_roof_slope");
+	int   ridgeM  = Id("prop_house_roof_ridge");
+	int   gableM  = Id("prop_house_roof_gable");
+
+	// 하나라도 없으면 조립을 포기한다. 반쯤 지어진 집보다 2D 가 낫다.
+	if (floorM < 0 || wallM < 0 || cornerM < 0 || slopeM < 0 || ridgeM < 0 || gableM < 0)
+		return;
+
+	if (windowM < 0) windowM = wallM;
+	if (doorM   < 0) doorM   = wallM;
+
+	// 조각 좌표를 건물 중심 기준으로 옮긴다.
+	//
+	// blueprint 는 첫 칸을 원점으로 쓰지만, 게임의 충돌 상자는 (x, y) 를 **중심**
+	// 으로 잡는다. 그대로 두면 보이는 벽과 막히는 자리가 반 칸씩 어긋난다.
+	const float shiftX = (float)(modulesX - 1);
+	const float shiftY = (float)(modulesY - 1);
+
+	const float x0 = -1.0f - shiftX;
+	const float x1 =  1.0f + shiftX;
+	const float y0 = -1.0f - shiftY;
+	const float y1 =  1.0f + shiftY;
+
+	MeshPiece p;
+
+	// ── 바닥 ──
+	for (int j = 0; j < modulesY; ++j)
+	for (int i = 0; i < modulesX; ++i)
+	{
+		p.mesh = floorM;
+		p.ox   = (float)i * MODULE - shiftX;
+		p.oy   = (float)j * MODULE - shiftY;
+		p.oz   = 0.0f;
+		p.yaw  = 0.0f;
+
+		out.push_back(p);
+	}
+
+	// ── 긴 벽 ──
+	// 앞쪽 첫 칸만 문이고, 뒤쪽 첫 칸은 창이다. 나머지는 민벽.
+	for (int i = 0; i < modulesX; ++i)
+	{
+		p.mesh = (door && i == 0) ? doorM : wallM;
+		p.ox   = (float)i * MODULE - shiftX;
+		p.oy   = y0;
+		p.oz   = 0.0f;
+		p.yaw  = 0.0f;
+
+		out.push_back(p);
+
+		p.mesh = (i == 0) ? windowM : wallM;
+		p.oy   = y1;
+		p.yaw  = 3.1415927f;
+
+		out.push_back(p);
+	}
+
+	// ── 짧은 벽 ──
+	for (int j = 0; j < modulesY; ++j)
+	{
+		p.mesh = wallM;
+		p.ox   = x0;
+		p.oy   = (float)j * MODULE - shiftY;
+		p.oz   = 0.0f;
+		p.yaw  = HALF;
+
+		out.push_back(p);
+
+		p.ox  = x1;
+		p.yaw = -HALF;
+
+		out.push_back(p);
+	}
+
+	// ── 모서리 기둥 ──
+	const float cx[4] = { x0, x1, x0, x1 };
+	const float cy[4] = { y0, y0, y1, y1 };
+
+	for (int k = 0; k < 4; ++k)
+	{
+		p.mesh = cornerM;
+		p.ox   = cx[k];
+		p.oy   = cy[k];
+		p.oz   = 0.0f;
+		p.yaw  = 0.0f;
+
+		out.push_back(p);
+	}
+
+	// ── 지붕 ──
+	// 깊이가 한 칸을 넘으면 맞배지붕을 그 수만큼 나란히 얹는다. 경사 모듈이
+	// 1m 밖에 안 뻗어서, 한 지붕으로 넓은 집을 덮을 방법이 없다.
+	for (int j = 0; j < modulesY; ++j)
+	{
+		float cy0 = (float)j * MODULE - shiftY;
+
+		for (int i = 0; i < modulesX; ++i)
+		{
+			float ox = (float)i * MODULE - shiftX;
+
+			p.mesh = slopeM;
+			p.ox   = ox;
+			p.oy   = cy0 - 1.0f;
+			p.oz   = WALL_TOP;
+			p.yaw  = 0.0f;
+
+			out.push_back(p);
+
+			p.oy  = cy0 + 1.0f;
+			p.yaw = 3.1415927f;
+
+			out.push_back(p);
+
+			p.mesh = ridgeM;
+			p.oy   = cy0;
+			p.oz   = RIDGE;
+			p.yaw  = 0.0f;
+
+			out.push_back(p);
+		}
+
+		// 박공 — 지붕 양 끝을 막는다
+		p.mesh = gableM;
+		p.oy   = cy0;
+		p.oz   = WALL_TOP;
+		p.yaw  = 0.0f;
+
+		p.ox = x0;  out.push_back(p);
+		p.ox = x1;  out.push_back(p);
+	}
+}
+
+void MeshLibrary::BuildSingle(std::vector<MeshPiece>& out, const char* mesh)
+{
+	int id = Id(mesh);
+
+	if (id < 0)
+		return;
+
+	MeshPiece p;
+
+	p.mesh = id;
+	p.ox   = 0.0f;
+	p.oy   = 0.0f;
+	p.oz   = 0.0f;
+	p.yaw  = 0.0f;
+
+	out.push_back(p);
+}
+
+const std::vector<MeshPiece>& MeshLibrary::Building(int objType) const
+{
+	if (objType < 0 || objType > OBJ_RUBBLE)
+		return m_Empty;
+
+	return m_Pieces[objType];
 }
 
 int MeshLibrary::ForObject(int objType) const

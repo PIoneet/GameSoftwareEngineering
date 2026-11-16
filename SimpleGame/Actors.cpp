@@ -155,8 +155,28 @@ void PropActor::Render(const RenderContext& ctx) const
 {
 	float lit = Draw::LightAt(WorldX(), WorldY(), ctx.viewX, ctx.viewY);
 
-	// 메시가 있으면 그걸 세운다. 없으면 — 건물과 모닥불, 또는 Resource 를
-	// 찾지 못했을 때 — 기존 2D 모델로 떨어진다. 리소스가 없어도 게임은 돈다.
+	// ── 조립물 (건물) ──
+	// 여러 조각을 쌓아 만든다. 건물은 돌리지 않는다 — 충돌 상자가 축 정렬이라
+	// 돌리면 눈에 보이는 벽과 실제로 막히는 자리가 어긋난다.
+	if (ctx.meshes != 0)
+	{
+		const std::vector<MeshPiece>& pieces = ctx.meshes->Building(m_Obj.type);
+
+		for (size_t i = 0; i < pieces.size(); ++i)
+		{
+			const MeshPiece& pc = pieces[i];
+
+			ctx.r->DrawMesh(pc.mesh, ctx.originX, ctx.originY,
+			                WorldX() + pc.ox, WorldY() + pc.oy, pc.oz, pc.yaw,
+			                1.0f, 1.0f, 1.0f, 1.0f, lit);
+		}
+
+		if (!pieces.empty())
+			return;
+	}
+
+	// 메시가 있으면 그걸 세운다. 없으면 — 모닥불, 또는 Resource 를 찾지
+	// 못했을 때 — 기존 2D 모델로 떨어진다. 리소스가 없어도 게임은 돈다.
 	int mesh = (ctx.meshes != 0) ? ctx.meshes->ForObject(m_Obj.type) : -1;
 
 	if (mesh >= 0)

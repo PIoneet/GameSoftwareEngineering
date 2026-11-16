@@ -308,7 +308,10 @@ void World::PlaceVillageAt(float cx, float cy, int style)
 
 		float scale = 0.9f + Rand01() * 0.3f;
 
-		Add(OBJ_HOUSE, hx, hy, 1.6f, 1.6f, 118.0f * scale, 102.0f * scale, true);
+		// 상자는 조립된 메시의 실제 외곽에 맞춘다 (MeshLib::BuildHouse — 2x1 칸).
+		// 벽이 2.1m 라 4m 가 아니라 4.34m 다. 모서리 기둥이 조금 더 튀어나온다.
+		// 픽셀 크기는 메시를 못 찾았을 때의 2D 폴백만 쓴다.
+		Add(OBJ_HOUSE, hx, hy, 2.17f, 1.17f, 118.0f * scale, 102.0f * scale, true);
 	}
 
 	// ── 성격이 드러나는 자리 ──
@@ -318,7 +321,7 @@ void World::PlaceVillageAt(float cx, float cy, int style)
 	case VS_FARM:
 	{
 		// 여관과 밭. 울타리에는 길이 들어오는 쪽으로 문을 낸다.
-		Add(OBJ_INN, cx - 6.0f, cy - 7.0f, 2.1f, 2.1f, 168.0f, 136.0f, true);
+		Add(OBJ_INN, cx - 6.0f, cy - 7.0f, 3.17f, 2.17f, 168.0f, 136.0f, true);   // 3x2 칸
 
 		const float fx0 = cx + 5.0f, fx1 = cx + 14.0f;
 		const float fy0 = cy + 5.0f, fy1 = cy + 13.0f;
@@ -395,7 +398,7 @@ void World::PlaceVillageAt(float cx, float cy, int style)
 	case VS_SHRINE:
 	{
 		// 예배당과 비석. 등불은 두지 않는다 — 이 마을은 어둡다.
-		Add(OBJ_CHAPEL, cx, cy - 8.0f, 1.9f, 1.9f, 140.0f, 158.0f, true);
+		Add(OBJ_CHAPEL, cx, cy - 8.0f, 3.17f, 1.17f, 140.0f, 158.0f, true);   // 3x1 칸
 		Add(OBJ_SIGIL,  cx, cy + 5.5f, 0.5f, 0.5f,  48.0f,  58.0f, true);
 
 		for (int i = 0; i < 5; ++i)
