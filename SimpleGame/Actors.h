@@ -3,6 +3,7 @@
 #include "Actor.h"
 #include "World.h"
 #include "Story.h"
+#include "Skin.h"
 
 // 구체 액터들.
 //
@@ -45,6 +46,10 @@ private:
 class CharacterActor : public Actor
 {
 public:
+	// 월드에서 바라보는 방향(라디안). 2D 스프라이트는 좌우만 쓰지만
+	// 3D 메시는 실제 각도가 있어야 돌아선다.
+	float Heading() const { return m_Heading; }
+
 	float WalkPhase()  const { return m_WalkPhase; }
 	float WalkAmount() const { return m_WalkAmount; }
 	float Seed()       const { return m_Seed; }
@@ -63,6 +68,7 @@ protected:
 	float m_WalkPhase  = 0.0f;
 	float m_WalkAmount = 0.0f;
 	float m_Seed       = 0.0f;
+	float m_Heading    = 0.0f;
 };
 
 
@@ -106,6 +112,19 @@ private:
 	float m_AttackCd   = 0.0f;
 	float m_AttackAnim = -1.0f;   // 0~1 진행. 음수면 공격 중이 아님.
 	float m_HurtFlash  = 0.0f;
+
+	// ── 스킨 메시 (Resource 팩) ──
+	//
+	// 포즈는 **보이는 액터만** 만든다. 그래서 Render 안에서 샘플링하고,
+	// Render 가 const 라 mutable 로 둔다. NPC 115 명 × 본 29 개를 매 프레임
+	// 돌리면 비싸지만, 화면에 드는 건 보통 스무 명 안팎이다.
+	mutable SkinnedPose m_Pose;
+	mutable bool        m_PoseReady = false;
+
+	mutable int m_LookIndex = -1;   // CharacterLook 번호 — 처음 그릴 때 정해진다
+
+	int   m_Clip     = -1;          // 지금 재생 중인 클립
+	float m_AnimTime = 0.0f;
 };
 
 
@@ -229,6 +248,19 @@ private:
 	float m_SwingAnim   = -1.0f;
 	float m_HurtFlash   = 0.0f;
 	float m_DeathTimer  = 0.0f;
+
+	// ── 스킨 메시 (Resource 팩) ──
+	//
+	// 포즈는 **보이는 액터만** 만든다. 그래서 Render 안에서 샘플링하고,
+	// Render 가 const 라 mutable 로 둔다. NPC 115 명 × 본 29 개를 매 프레임
+	// 돌리면 비싸지만, 화면에 드는 건 보통 스무 명 안팎이다.
+	mutable SkinnedPose m_Pose;
+	mutable bool        m_PoseReady = false;
+
+	mutable int m_LookIndex = -1;   // CharacterLook 번호 — 처음 그릴 때 정해진다
+
+	int   m_Clip     = -1;          // 지금 재생 중인 클립
+	float m_AnimTime = 0.0f;
 };
 
 

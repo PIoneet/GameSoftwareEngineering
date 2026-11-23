@@ -2,6 +2,7 @@
 #include "Renderer.h"
 #include "Profiler.h"
 #include "IsoMath.h"
+#include "Skin.h"
 
 #include <cstring>
 #include <cmath>
@@ -22,6 +23,7 @@ Renderer::~Renderer()
 
 	if (m_SpriteProg) glDeleteProgram(m_SpriteProg);
 	if (m_MeshProg)   glDeleteProgram(m_MeshProg);
+	if (m_SkinProg)   glDeleteProgram(m_SkinProg);
 
 	for (size_t i = 0; i < m_Meshes.size(); ++i)
 	for (size_t k = 0; k < m_Meshes[i].prims.size(); ++k)
@@ -48,6 +50,7 @@ void Renderer::Initialize(int windowSizeX, int windowSizeY)
 
 	m_SpriteProg = CompileShaders("Sprite.vs",   "Sprite.fs");
 	m_MeshProg   = CompileShaders("Mesh.vs",     "Mesh.fs");
+	m_SkinProg   = CompileShaders("MeshSkin.vs", "Mesh.fs");   // 프래그먼트는 같다
 	m_TexProg    = CompileShaders("Textured.vs", "Textured.fs");
 	m_WaterProg  = CompileShaders("Water.vs",    "Water.fs");
 	m_FlameProg  = CompileShaders("Flame.vs",    "Flame.fs");
@@ -88,6 +91,25 @@ void Renderer::Initialize(int windowSizeX, int windowSizeY)
 		m_MeshUniEmissive = glGetUniformLocation(m_MeshProg, "u_Emissive");
 		m_MeshUniTint     = glGetUniformLocation(m_MeshProg, "u_Tint");
 		m_MeshUniLit      = glGetUniformLocation(m_MeshProg, "u_Lit");
+
+		if (m_SkinProg == 0)
+			printf("[MESH] MeshSkin 셰이더 컴파일 실패 — 캐릭터는 2D 로 그립니다\n");
+
+		m_SkinAttribPos   = glGetAttribLocation (m_SkinProg, "a_Pos");
+		m_SkinAttribNrm   = glGetAttribLocation (m_SkinProg, "a_Normal");
+		m_SkinAttribJnt   = glGetAttribLocation (m_SkinProg, "a_Joints");
+		m_SkinAttribWgt   = glGetAttribLocation (m_SkinProg, "a_Weights");
+		m_SkinUniOrigin   = glGetUniformLocation(m_SkinProg, "u_Origin");
+		m_SkinUniWorld    = glGetUniformLocation(m_SkinProg, "u_World");
+		m_SkinUniYaw      = glGetUniformLocation(m_SkinProg, "u_Yaw");
+		m_SkinUniScale    = glGetUniformLocation(m_SkinProg, "u_Scale");
+		m_SkinUniRes      = glGetUniformLocation(m_SkinProg, "u_Resolution");
+		m_SkinUniTile     = glGetUniformLocation(m_SkinProg, "u_Tile");
+		m_SkinUniBase     = glGetUniformLocation(m_SkinProg, "u_Base");
+		m_SkinUniEmissive = glGetUniformLocation(m_SkinProg, "u_Emissive");
+		m_SkinUniTint     = glGetUniformLocation(m_SkinProg, "u_Tint");
+		m_SkinUniLit      = glGetUniformLocation(m_SkinProg, "u_Lit");
+		m_SkinUniJoints   = glGetUniformLocation(m_SkinProg, "u_Joints");
 
 		m_TexAttribPos = glGetAttribLocation(m_TexProg, "a_Position");
 		m_TexUniRect   = glGetUniformLocation(m_TexProg, "u_Rect");
@@ -729,6 +751,204 @@ int Renderer::UploadMesh(const GltfMesh& mesh, const std::vector<GltfMaterial>& 
 	m_Meshes.push_back(out);
 
 	return (int)m_Meshes.size() - 1;
+}
+
+namespace
+{
+	// 머티리얼 이름이 교체 가능한 색 슬롯을 가리키는가 (FORMAT.md 3절).
+	// slot.* 는 인물마다 갈아끼우고, fix.* 는 고정이다.
+	int SlotFromMaterial(const std::string& name)
+	{
+		if (name == "slot.skin")       return 1;   // SLOT_SKIN
+		if (name == "slot.hair")       return 2;   // SLOT_HAIR
+		if (name == "slot.cloth_main") return 3;   // SLOT_CLOTH
+
+		return 0;
+	}
+}
+
+int Renderer::UploadSkinnedMesh(const GltfMesh& mesh, const std::vector<GltfMaterial>& materials)
+{
+	if (!m_Initialized || m_SkinProg == 0)
+		return -1;
+
+	GpuMesh out;
+
+	for (size_t i = 0; i < mesh.prims.size(); ++i)
+	{
+		const GltfPrimitive& p = mesh.prims[i];
+
+		int verts = p.VertexCount();
+
+		if (verts <= 0 || p.indices.empty())
+			continue;
+
+		bool hasSkin = ((int)p.joints.size()  >= verts * 4)
+		            && ((int)p.weights.size() >= verts * 4);
+
+		if (!hasSkin)
+			continue;
+
+		bool hasNormal = ((int)p.normal.size() >= verts * 3);
+
+		// pos 3 + normal 3 + joints 4 + weights 4 = 14
+		std::vector<float> packed;
+		packed.resize((size_t)verts * 14);
+
+		for (int v = 0; v < verts; ++v)
+		{
+			float* d = &packed[(size_t)v * 14];
+
+			d[0] = p.position[v * 3 + 0];
+			d[1] = p.position[v * 3 + 1];
+			d[2] = p.position[v * 3 + 2];
+
+			d[3] = hasNormal ? p.normal[v * 3 + 0] : 0.0f;
+			d[4] = hasNormal ? p.normal[v * 3 + 1] : 1.0f;
+			d[5] = hasNormal ? p.normal[v * 3 + 2] : 0.0f;
+
+			// 본 번호는 정수지만 float 로 싣는다. 정수 속성(glVertexAttribIPointer)을
+			// 따로 쓰지 않아도 되고, 29~34 범위라 float 정밀도로 넉넉하다.
+			for (int k = 0; k < 4; ++k)
+			{
+				d[6 + k]  = (float)p.joints[v * 4 + k];
+				d[10 + k] = p.weights[v * 4 + k];
+			}
+		}
+
+		MeshPrim gp;
+		gp.skinned = true;
+
+		glGenBuffers(1, &gp.vbo);
+		glBindBuffer(GL_ARRAY_BUFFER, gp.vbo);
+		glBufferData(GL_ARRAY_BUFFER, packed.size() * sizeof(float), packed.data(), GL_STATIC_DRAW);
+
+		glGenBuffers(1, &gp.ibo);
+		glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, gp.ibo);
+		glBufferData(GL_ELEMENT_ARRAY_BUFFER, p.indices.size() * sizeof(unsigned int),
+		             p.indices.data(), GL_STATIC_DRAW);
+
+		gp.indexCount = (int)p.indices.size();
+
+		if (p.material >= 0 && p.material < (int)materials.size())
+		{
+			const GltfMaterial& m = materials[p.material];
+
+			for (int k = 0; k < 3; ++k)
+			{
+				gp.base[k]     = m.baseColor[k];
+				gp.emissive[k] = m.emissive[k];
+			}
+
+			gp.colorSlot = SlotFromMaterial(m.name);
+		}
+
+		out.prims.push_back(gp);
+	}
+
+	if (out.prims.empty())
+		return -1;
+
+	m_Meshes.push_back(out);
+
+	return (int)m_Meshes.size() - 1;
+}
+
+void Renderer::DrawSkinned(const int* meshIds, int meshCount,
+                           float originX, float originY,
+                           float wx, float wy, float h, float yaw, float scale,
+                           const float* jointMatrices, int jointCount,
+                           const float* slotColors, float lit)
+{
+	if (!m_Initialized || m_SkinProg == 0 || meshIds == 0 || meshCount <= 0)
+		return;
+
+	if (jointMatrices == 0 || jointCount <= 0)
+		return;
+
+	glDepthMask(GL_TRUE);
+	glEnable(GL_CULL_FACE);
+	glCullFace(GL_BACK);
+
+	glUseProgram(m_SkinProg);
+
+	glUniform2f(m_SkinUniOrigin, originX, originY);
+	glUniform3f(m_SkinUniWorld,  wx, wy, h);
+	glUniform2f(m_SkinUniYaw,    cosf(yaw), sinf(yaw));
+	glUniform1f(m_SkinUniScale,  scale);
+	glUniform2f(m_SkinUniRes,    m_WindowSizeX, m_WindowSizeY);
+	glUniform2f(m_SkinUniTile,   TILE_W, TILE_H);
+	glUniform3f(m_SkinUniTint,   1.0f, 1.0f, 1.0f);
+	glUniform1f(m_SkinUniLit,    lit);
+
+	if (jointCount > MAX_JOINTS)
+		jointCount = MAX_JOINTS;
+
+	glUniformMatrix4fv(m_SkinUniJoints, jointCount, GL_FALSE, jointMatrices);
+
+	glEnableVertexAttribArray(m_SkinAttribPos);
+
+	if (m_SkinAttribNrm >= 0) glEnableVertexAttribArray(m_SkinAttribNrm);
+	if (m_SkinAttribJnt >= 0) glEnableVertexAttribArray(m_SkinAttribJnt);
+	if (m_SkinAttribWgt >= 0) glEnableVertexAttribArray(m_SkinAttribWgt);
+
+	const GLsizei stride = sizeof(float) * 14;
+
+	// 여기부터는 파츠를 바꿔 가며 버퍼만 갈아 끼운다. 프로그램도 유니폼도
+	// 그대로라 한 사람을 그리는 비용이 파츠 수에 거의 비례하지 않는다.
+	for (int mi = 0; mi < meshCount; ++mi)
+	{
+		int id = meshIds[mi];
+
+		if (id < 0 || id >= (int)m_Meshes.size())
+			continue;
+
+		const GpuMesh& mesh = m_Meshes[id];
+
+		for (size_t i = 0; i < mesh.prims.size(); ++i)
+		{
+			const MeshPrim& p = mesh.prims[i];
+
+			// 교체 가능한 슬롯이면 인물의 색으로 갈아끼운다.
+			// slotColors 는 선형으로 들어온다 — 프래그먼트가 sRGB 로 올린다.
+			const float* base = p.base;
+
+			if (p.colorSlot != SLOT_NONE && slotColors != 0)
+				base = slotColors + (p.colorSlot - 1) * 3;
+
+			glUniform3f(m_SkinUniBase,     base[0], base[1], base[2]);
+			glUniform3f(m_SkinUniEmissive, p.emissive[0], p.emissive[1], p.emissive[2]);
+
+			glBindBuffer(GL_ARRAY_BUFFER, p.vbo);
+			glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, p.ibo);
+
+			glVertexAttribPointer(m_SkinAttribPos, 3, GL_FLOAT, GL_FALSE, stride, (void*)0);
+
+			if (m_SkinAttribNrm >= 0)
+				glVertexAttribPointer(m_SkinAttribNrm, 3, GL_FLOAT, GL_FALSE, stride, (void*)(sizeof(float) * 3));
+
+			if (m_SkinAttribJnt >= 0)
+				glVertexAttribPointer(m_SkinAttribJnt, 4, GL_FLOAT, GL_FALSE, stride, (void*)(sizeof(float) * 6));
+
+			if (m_SkinAttribWgt >= 0)
+				glVertexAttribPointer(m_SkinAttribWgt, 4, GL_FLOAT, GL_FALSE, stride, (void*)(sizeof(float) * 10));
+
+			glDrawElements(GL_TRIANGLES, p.indexCount, GL_UNSIGNED_INT, 0);
+
+			Prof::Add(PROF_DC_SHAPE);
+		}
+	}
+
+	glDisableVertexAttribArray(m_SkinAttribPos);
+
+	if (m_SkinAttribNrm >= 0) glDisableVertexAttribArray(m_SkinAttribNrm);
+	if (m_SkinAttribJnt >= 0) glDisableVertexAttribArray(m_SkinAttribJnt);
+	if (m_SkinAttribWgt >= 0) glDisableVertexAttribArray(m_SkinAttribWgt);
+
+	glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+
+	glDisable(GL_CULL_FACE);
+	glDepthMask(GL_FALSE);
 }
 
 // 액터를 그리는 구간을 연다.

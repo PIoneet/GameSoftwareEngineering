@@ -4,8 +4,25 @@
 #include <vector>
 
 #include "World.h"
+#include "Gltf.h"
 
 class Renderer;
+
+// 인물 한 명의 겉모습 — 어떤 파츠를 입고 어떤 색을 쓰는가.
+//
+// 휴머노이드 메시 31 개를 열다섯 사람이 공유한다. 파츠 조합과 색 슬롯만
+// 달라진다 (Resource/data/character_parts.json 의 presets).
+struct CharacterLook
+{
+	std::string id;
+
+	// 업로드된 메시 번호들. Renderer::DrawSkinned 에 하나씩 넘긴다.
+	std::vector<int> parts;
+
+	// 피부 · 머리 · 옷. 각 3 floats, **선형**으로 들고 있는다 —
+	// 프래그먼트 셰이더가 sRGB 로 올리기 때문이다.
+	float slotColors[9];
+};
 
 // 건물 한 채를 이루는 조각 하나.
 //
@@ -46,8 +63,26 @@ public:
 
 	int MeshCount() const { return (int)m_Names.size(); }
 
+	// ── 캐릭터 ──
+	bool HasHumanoid() const { return m_Humanoid.Loaded() && !m_Looks.empty(); }
+
+	// SkinnedPose 가 계층과 클립을 읽으려면 모델 자체가 필요하다.
+	const GltfModel& Humanoid() const { return m_Humanoid; }
+
+	int                  LookCount() const { return (int)m_Looks.size(); }
+	const CharacterLook& Look(int i) const;
+
+	// 프리셋 id 로 찾는다 (miren, hodd, player ...). 없으면 -1.
+	int FindLook(const char* id) const;
+
+	// 클립 번호 — walk, run, idle, attack_01 ... 없으면 -1.
+	int Clip(const char* name) const { return m_Humanoid.FindAnimation(name); }
+
 private:
 	void LoadFile(Renderer& r, const char* path);
+
+	// 휴머노이드 메시와 프리셋을 읽어 올린다.
+	void LoadHumanoid(Renderer& r);
 
 	// 2m 모듈을 쌓아 건물 한 채를 만든다. modulesX × modulesY 칸.
 	void BuildHouse(std::vector<MeshPiece>& out, int modulesX, int modulesY, bool door);
@@ -67,4 +102,10 @@ private:
 	std::vector<MeshPiece> m_Pieces[OBJ_RUBBLE + 1];
 
 	std::vector<MeshPiece> m_Empty;
+
+	// ── 캐릭터 ──
+	GltfModel                  m_Humanoid;
+	std::vector<std::string>   m_PartNames;   // 올린 순서대로
+	std::vector<int>           m_PartIds;
+	std::vector<CharacterLook> m_Looks;
 };

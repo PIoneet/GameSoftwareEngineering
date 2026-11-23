@@ -44,6 +44,49 @@ namespace
 		return best;
 	}
 
+	// 움직임에 맞는 클립과 재생 속도를 고른다.
+	//
+	// 클립에 적힌 속도(walk 1.35 m/s · run 4.2 m/s)에 실제 이동 속도를 맞춰
+	// 재생 배속을 정한다. 안 맞추면 발이 땅에서 미끄러진다.
+	void PickLocomotion(const MeshLibrary* meshes, float speed, bool attacking,
+	                    int& outClip, float& outRate)
+	{
+		outRate = 1.0f;
+
+		if (meshes == 0)
+		{
+			outClip = -1;
+			return;
+		}
+
+		if (attacking)
+		{
+			outClip = meshes->Clip("attack_01");
+			return;
+		}
+
+		if (speed < 0.15f)
+		{
+			outClip = meshes->Clip("idle");
+			return;
+		}
+
+		if (speed > 2.6f)
+		{
+			outClip = meshes->Clip("run");
+			outRate = speed / 4.2f;
+		}
+		else
+		{
+			outClip = meshes->Clip("walk");
+			outRate = speed / 1.35f;
+		}
+
+		// 너무 느리거나 빠르게 돌리면 걷기가 기괴해진다.
+		if (outRate < 0.45f) outRate = 0.45f;
+		if (outRate > 2.2f)  outRate = 2.2f;
+	}
+
 	// 사건 기록용 이름. 몬스터는 개체 이름이 없으니 종류로 적는다.
 	const wchar_t* MonsterLabel(int kind)
 	{
@@ -227,6 +270,11 @@ void CharacterActor::FaceByMovement(float dx, float dy)
 
 	if (screenDir >  0.001f) facing =  1;
 	if (screenDir < -0.001f) facing = -1;
+
+	// 3D 메시용 실제 방향. 캐릭터 메시는 기본으로 게임 -Y 쪽을 본다
+	// (glTF 전방 +Z → (x, -z, y) 변환의 결과), 그래서 그만큼 돌려 둔다.
+	if (dx * dx + dy * dy > 1e-6f)
+		m_Heading = atan2f(dx, -dy);
 }
 
 void CharacterActor::StepAnim(float dt, bool moving, float cycleSpeed)
@@ -295,6 +343,16 @@ void PlayerActor::Update(float dt, const UpdateContext& ctx)
 	}
 
 	StepAnim(dt, moving);
+
+	// ── 스킨 애니메이션 ──
+	{
+		float rate = 1.0f;
+
+		PickLocomotion(ctx.meshes, moving ? PLAYER_SPEED : 0.0f,
+		               m_AttackAnim >= 0.0f, m_Clip, rate);
+
+		m_AnimTime += dt * rate;
+	}
 
 	// ── 공격 ──
 	if (combatEnabled && Input::Pressed(' ') && m_AttackCd <= 0.0f)
@@ -418,6 +476,45 @@ void PlayerActor::Render(const RenderContext& ctx) const
 {
 	float sx, sy;
 	ToScreen(*this, ctx, sx, sy);
+
+	const float lit = 1.0f;
+
+	// ── 스킨 메시 ──
+	//
+	// 포즈를 여기서 만든다 — Render 는 보이는 액터만 불리므로, NPC 115 명이
+	// 아니라 화면에 든 스무 명 남짓만 본을 돌린다.
+	if (ctx.meshes != 0 && ctx.meshes->HasHumanoid())
+	{
+		// 처음 그릴 때 한 번 정한다. 플레이어는 전용 프리셋이 따로 있다.
+		if (m_LookIndex < 0)
+		{
+			m_LookIndex = ctx.meshes->FindLook("player");
+
+			if (m_LookIndex < 0)
+				m_LookIndex = ctx.meshes->LookCount() - 1;
+		}
+
+		const CharacterLook& look = ctx.meshes->Look(m_LookIndex);
+
+		if (!look.parts.empty())
+		{
+			if (!m_PoseReady)
+				m_PoseReady = m_Pose.Init(ctx.meshes->Humanoid(), 0);
+
+			if (m_PoseReady)
+			{
+				m_Pose.Sample(ctx.meshes->Humanoid(), m_Clip, m_AnimTime);
+
+				ctx.r->DrawSkinned(&look.parts[0], (int)look.parts.size(),
+				                   ctx.originX, ctx.originY,
+				                   WorldX(), WorldY(), 0.0f, Heading(), 1.0f,
+				                   m_Pose.Matrices(), m_Pose.JointCount(),
+				                   look.slotColors, lit);
+
+				return;
+			}
+		}
+	}
 
 	const PersonLook& look = LookAt(14);
 
@@ -991,6 +1088,16 @@ void NpcActor::Update(float dt, const UpdateContext& ctx)
 	}
 
 	StepAnim(dt, moving);
+
+	// ── 스킨 애니메이션 ──
+	{
+		float rate = 1.0f;
+		float spd  = moving ? ((m_State == AG_HOSTILE) ? NPC_SPEED * 1.7f : NPC_SPEED) : 0.0f;
+
+		PickLocomotion(ctx.meshes, spd, m_SwingAnim >= 0.0f, m_Clip, rate);
+
+		m_AnimTime += dt * rate;
+	}
 }
 
 void NpcActor::Render(const RenderContext& ctx) const
@@ -1006,6 +1113,39 @@ void NpcActor::Render(const RenderContext& ctx) const
 	// 맞은 직후엔 잠깐 하얗게 뜬다.
 	if (m_HurtFlash > 0.0f)
 		lit += m_HurtFlash * 0.7f;
+
+	// ── 스킨 메시 ──
+	//
+	// 포즈를 여기서 만든다 — Render 는 보이는 액터만 불리므로, NPC 115 명이
+	// 아니라 화면에 든 스무 명 남짓만 본을 돌린다.
+	if (ctx.meshes != 0 && ctx.meshes->HasHumanoid() && m_DeathTimer <= 0.0f)
+	{
+		// 2D 팔레트 번호를 그대로 프리셋 번호로 쓴다. 카탈로그의 프리셋 순서가
+		// 마을 주민 순서(미렌 · 호드 · 펠 …)와 같아서 그대로 맞는다.
+		if (m_LookIndex < 0)
+			m_LookIndex = m_Look % (ctx.meshes->LookCount() > 0 ? ctx.meshes->LookCount() : 1);
+
+		const CharacterLook& look = ctx.meshes->Look(m_LookIndex);
+
+		if (!look.parts.empty())
+		{
+			if (!m_PoseReady)
+				m_PoseReady = m_Pose.Init(ctx.meshes->Humanoid(), 0);
+
+			if (m_PoseReady)
+			{
+				m_Pose.Sample(ctx.meshes->Humanoid(), m_Clip, m_AnimTime);
+
+				ctx.r->DrawSkinned(&look.parts[0], (int)look.parts.size(),
+				                   ctx.originX, ctx.originY,
+				                   WorldX(), WorldY(), 0.0f, Heading(), 1.0f,
+				                   m_Pose.Matrices(), m_Pose.JointCount(),
+				                   look.slotColors, lit);
+
+				return;
+			}
+		}
+	}
 
 	const PersonLook& look = LookAt(m_Look);
 

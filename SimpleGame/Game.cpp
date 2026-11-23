@@ -1693,6 +1693,7 @@ UpdateContext Game::MakeUpdateContext()
 	ctx.player = m_Player;
 
 	ctx.hidden = &m_Hidden;
+	ctx.meshes = &m_Meshes;
 
 	ctx.time    = m_Time;
 	ctx.playerX = (m_Player != 0) ? m_Player->WorldX() : 0.0f;

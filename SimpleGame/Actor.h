@@ -49,6 +49,9 @@ struct UpdateContext
 	// UI 로는 절대 새 나가지 않는다.
 	HiddenState* hidden;
 
+	// 애니메이션 클립 번호를 고르는 데만 쓴다. 0 이면 2D 로 움직인다.
+	const MeshLibrary* meshes;
+
 	float time;
 	float playerX;           // 대부분의 AI 가 이것만 본다
 	float playerY;

@@ -2,6 +2,9 @@
 #include "MeshLib.h"
 #include "Renderer.h"
 #include "Gltf.h"
+#include "Json.h"
+
+#include <cmath>
 
 #include <cstdio>
 
@@ -64,6 +67,9 @@ void MeshLibrary::LoadAll(Renderer& r)
 	LoadFile(r, "props/structure.gltf");
 	LoadFile(r, "props/furniture.gltf");
 	LoadFile(r, "props/tools.gltf");
+
+	// 캐릭터는 스킨이 걸려 있어 올리는 경로가 다르다.
+	LoadHumanoid(r);
 
 	m_Ready = !m_Names.empty();
 
@@ -129,6 +135,158 @@ void MeshLibrary::LoadFile(Renderer& r, const char* rel)
 		m_Names.push_back(model.Meshes()[i].name);
 		m_Ids.push_back(id);
 	}
+}
+
+// 휴머노이드 메시와 프리셋을 읽어 올린다.
+//
+// 메시 31 개를 한 번만 GPU 에 올리고, 열다섯 사람은 그중 자기 파츠만 골라 그린다.
+// 사람마다 메시를 복제하면 31 x 15 = 465 벌이 된다 — 같은 뼈대를 공유하는 설계를
+// 그대로 살린다.
+void MeshLibrary::LoadHumanoid(Renderer& r)
+{
+	for (int i = 0; i < ROOT_COUNT; ++i)
+	{
+		std::string path = std::string(ROOTS[i]) + "characters/humanoid.gltf";
+
+		if (m_Humanoid.Load(path.c_str()))
+			break;
+	}
+
+	if (!m_Humanoid.Loaded())
+		return;
+
+	// ── 파츠 업로드 ──
+	for (size_t i = 0; i < m_Humanoid.Meshes().size(); ++i)
+	{
+		int id = r.UploadSkinnedMesh(m_Humanoid.Meshes()[i], m_Humanoid.Materials());
+
+		if (id < 0)
+			continue;
+
+		m_PartNames.push_back(m_Humanoid.Meshes()[i].name);
+		m_PartIds.push_back(id);
+	}
+
+	if (m_PartIds.empty())
+		return;
+
+	// ── 프리셋 ──
+	JsonValue cat;
+	bool      ok = false;
+
+	for (int i = 0; i < ROOT_COUNT && !ok; ++i)
+	{
+		// 카탈로그는 export 가 아니라 data 밑에 있다.
+		std::string path = std::string(ROOTS[i]);
+		size_t      cut  = path.rfind("export/");
+
+		if (cut != std::string::npos)
+			path = path.substr(0, cut) + "data/character_parts.json";
+
+		ok = JsonParseFile(path.c_str(), cat);
+	}
+
+	if (!ok)
+	{
+		printf("[MESH] character_parts.json 을 찾지 못했습니다 — 캐릭터 색이 기본값입니다\n");
+		return;
+	}
+
+	// 색 팔레트. sRGB 로 적혀 있어서 선형으로 내려야 한다 —
+	// 프래그먼트 셰이더가 pow(1/2.2) 로 되올리기 때문이다.
+	const JsonValue* slots = cat.Find("color_slots");
+
+	const char* SLOT_KEY[3] = { "skin", "hair", "cloth_main" };
+
+	const JsonValue* presets = cat.Arr("presets");
+
+	if (presets == 0)
+		return;
+
+	for (size_t i = 0; i < presets->arr.size(); ++i)
+	{
+		const JsonValue& pr = presets->arr[i];
+
+		CharacterLook look;
+		look.id = pr.Str("id");
+
+		const JsonValue* parts = pr.Arr("parts");
+
+		if (parts != 0)
+		{
+			for (size_t k = 0; k < parts->arr.size(); ++k)
+			{
+				const std::string& nm = parts->arr[k].s;
+
+				for (size_t m = 0; m < m_PartNames.size(); ++m)
+				{
+					if (m_PartNames[m] == nm)
+					{
+						look.parts.push_back(m_PartIds[m]);
+						break;
+					}
+				}
+			}
+		}
+
+		if (look.parts.empty())
+			continue;
+
+		// 기본값 — 팔레트를 못 읽으면 머티리얼 색이 그대로 쓰이도록 1 로 둔다.
+		for (int k = 0; k < 9; ++k)
+			look.slotColors[k] = 1.0f;
+
+		const JsonValue* color = pr.Find("color");
+
+		for (int sl = 0; sl < 3; ++sl)
+		{
+			if (slots == 0 || color == 0)
+				continue;
+
+			const JsonValue* pal = slots->Arr(SLOT_KEY[sl]);
+
+			if (pal == 0)
+				continue;
+
+			int pick = color->Int(SLOT_KEY[sl], 0);
+
+			if (pick < 0 || pick >= (int)pal->arr.size())
+				pick = 0;
+
+			const JsonValue& rgb = pal->arr[pick];
+
+			for (int c = 0; c < 3 && c < (int)rgb.arr.size(); ++c)
+				look.slotColors[sl * 3 + c] = powf((float)rgb.arr[c].n, 2.2f);
+		}
+
+		m_Looks.push_back(look);
+	}
+
+	printf("[MESH] 캐릭터 파츠 %d 개, 프리셋 %d 명, 클립 %d 개\n",
+	       (int)m_PartIds.size(), (int)m_Looks.size(),
+	       (int)m_Humanoid.Animations().size());
+}
+
+const CharacterLook& MeshLibrary::Look(int i) const
+{
+	static CharacterLook empty;
+
+	if (i < 0 || i >= (int)m_Looks.size())
+		return empty;
+
+	return m_Looks[i];
+}
+
+int MeshLibrary::FindLook(const char* id) const
+{
+	if (id == 0)
+		return -1;
+
+	for (size_t i = 0; i < m_Looks.size(); ++i)
+		if (m_Looks[i].id == id)
+			return (int)i;
+
+	return -1;
 }
 
 int MeshLibrary::Id(const char* name) const
