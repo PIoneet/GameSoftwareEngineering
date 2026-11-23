@@ -172,6 +172,7 @@
     <ClInclude Include="Scene.h" />
     <ClInclude Include="Gltf.h" />
     <ClInclude Include="MeshLib.h" />
+    <ClInclude Include="Json.h" />
     <ClInclude Include="Skin.h" />
     <ClInclude Include="Monitor.h" />
     <ClInclude Include="Story.h" />
@@ -194,6 +195,7 @@
     <ClCompile Include="Scene.cpp" />
     <ClCompile Include="Gltf.cpp" />
     <ClCompile Include="MeshLib.cpp" />
+    <ClCompile Include="Json.cpp" />
     <ClCompile Include="Skin.cpp" />
     <ClCompile Include="Monitor.cpp" />
     <ClCompile Include="Story.cpp" />
