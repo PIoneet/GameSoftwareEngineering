@@ -24,6 +24,40 @@ struct CharacterLook
 	float slotColors[9];
 };
 
+// 4족의 과(科). 파일이 셋으로 갈려 있고 뼈대도 각각이다.
+//
+// 구조는 셋이 똑같지만(본 34, 클립 11) GltfModel 객체가 다르므로 SkinnedPose
+// 도 과별로 초기화해야 한다 — 노드 번호가 파일마다 다르기 때문이다.
+enum
+{
+	CRE_CANINE = 0,   // 늑대 · 개
+	CRE_CERVID,       // 사슴
+	CRE_FELINE,       // 표범 · 살쾡이
+
+	CRE_FAMILY_COUNT
+};
+
+// 짐승 한 종 — creature_catalog.json 의 species 한 줄.
+//
+// 릭은 어깨높이 1 m 로 구워져 있고(카탈로그 _note) 종별 크기는 scale 로만
+// 준다. 사람과 달리 색이 팔레트 번호가 아니라 RGB 로 바로 적혀 있다.
+struct CreatureLook
+{
+	std::string id;
+	std::string label;      // 한글 이름 — 사건 기록에 쓸 수 있다
+
+	int   family = -1;
+	float scale  = 1.0f;
+
+	std::vector<int> parts;
+
+	// 털 · 배털 · 눈. 사람의 slotColors 와 같은 자리를 쓴다 (선형).
+	float slotColors[9];
+
+	// 공략법. 던전밥식 베스티어리의 씨앗이다 — 아직 화면에 쓰지 않는다.
+	std::string counter;
+};
+
 // 건물 한 채를 이루는 조각 하나.
 //
 // 팩의 건축 모듈은 2m 격자로 설계돼 있다(prop_catalog.json 의 grid). 벽·모서리·
@@ -78,11 +112,36 @@ public:
 	// 클립 번호 — walk, run, idle, attack_01 ... 없으면 -1.
 	int Clip(const char* name) const { return m_Humanoid.FindAnimation(name); }
 
+	// 주무기가 붙는 오른손 소켓의 노드 번호. 없으면 -1.
+	int HandSocket() const { return m_HandSocket; }
+
+	// 클립 길이(초). 번호가 틀리면 0.
+	float ClipDuration(int clip) const;
+
+	// ── 짐승 ──
+	bool HasCreatures() const { return !m_CreLooks.empty(); }
+
+	// 과별 모델. SkinnedPose 가 계층과 클립을 읽는 데 쓴다.
+	const GltfModel& CreatureModel(int family) const;
+
+	int                 CreatureCount() const { return (int)m_CreLooks.size(); }
+	const CreatureLook& Creature(int i) const;
+
+	// 종 id 로 찾는다 (wolf_winterfang, doe_red ...). 없으면 -1.
+	int FindCreature(const char* id) const;
+
+	// 과별 클립 번호와 길이. 과가 갈려 있어 번호를 공유할 수 없다.
+	int   CreatureClip(int family, const char* name) const;
+	float CreatureClipDuration(int family, int clip) const;
+
 private:
 	void LoadFile(Renderer& r, const char* path);
 
 	// 휴머노이드 메시와 프리셋을 읽어 올린다.
 	void LoadHumanoid(Renderer& r);
+
+	// 4족 세 과와 종 목록을 읽어 올린다.
+	void LoadCreatures(Renderer& r);
 
 	// 2m 모듈을 쌓아 건물 한 채를 만든다. modulesX × modulesY 칸.
 	void BuildHouse(std::vector<MeshPiece>& out, int modulesX, int modulesY, bool door);
@@ -91,6 +150,17 @@ private:
 	void BuildSingle(std::vector<MeshPiece>& out, const char* mesh);
 
 	bool m_Ready = false;
+
+	// sk_hand_R 의 노드 번호. 이름으로 찾는 일을 매 프레임 하지 않는다.
+	int m_HandSocket = -1;
+
+	// ── 짐승 ──
+	// 과마다 모델과 파츠 표를 따로 둔다. 종은 과를 가리키기만 한다.
+	GltfModel                m_CreModel[CRE_FAMILY_COUNT];
+	std::vector<std::string> m_CrePartNames[CRE_FAMILY_COUNT];
+	std::vector<int>         m_CrePartIds[CRE_FAMILY_COUNT];
+
+	std::vector<CreatureLook> m_CreLooks;
 
 	std::vector<std::string> m_Names;
 	std::vector<int>         m_Ids;

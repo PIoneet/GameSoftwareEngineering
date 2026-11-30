@@ -756,12 +756,18 @@ int Renderer::UploadMesh(const GltfMesh& mesh, const std::vector<GltfMaterial>& 
 namespace
 {
 	// 머티리얼 이름이 교체 가능한 색 슬롯을 가리키는가 (FORMAT.md 3절).
-	// slot.* 는 인물마다 갈아끼우고, fix.* 는 고정이다.
+	// slot.* 는 개체마다 갈아끼우고, fix.* 와 emit.* 는 고정이다.
+	//
+	// 사람과 짐승이 슬롯 **번호를 공유한다.** 이름만 다르고 쓰임이 같아서
+	// (몸 · 머리 · 액센트) slotColors 배열을 하나로 유지할 수 있다 — 짐승
+	// 때문에 4~6 번을 새로 파면 셰이더 유니폼과 인스턴스 자료가 같이 늘어난다.
 	int SlotFromMaterial(const std::string& name)
 	{
-		if (name == "slot.skin")       return 1;   // SLOT_SKIN
-		if (name == "slot.hair")       return 2;   // SLOT_HAIR
-		if (name == "slot.cloth_main") return 3;   // SLOT_CLOTH
+		if (name == "slot.skin"  || name == "slot.fur_main")  return 1;   // SLOT_SKIN
+		if (name == "slot.hair"  || name == "slot.fur_belly") return 2;   // SLOT_HAIR
+
+		// 사슴만 눈이 slot 이다. 개과 · 고양이과는 emit.eye_glow 로 고정이다.
+		if (name == "slot.cloth_main" || name == "slot.eye")  return 3;   // SLOT_CLOTH
 
 		return 0;
 	}

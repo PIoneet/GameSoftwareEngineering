@@ -93,6 +93,20 @@ namespace Draw
 
 	// 플레이어가 든 검. progress 가 0~1 이면 휘두르는 중, 음수면 내린 자세.
 	// scale 은 PersonLook::scale — 몸과 같은 비율로 커지고 작아진다.
+	//
+	// 휘두르는 각도를 progress 로 **계산한다** — 2D 몸통에 쓰는 경로다.
 	void Sword(Renderer& r, float sx, float sy, float scale, int facing,
 	           float progress, float lit);
+
+	// 검 한 자루. 쥔 자리와 날 각도를 그대로 받는다.
+	//
+	// 스킨 메시는 손 본이 이미 휘두르고 있으므로 각도를 계산할 것이 없다.
+	// 소켓에서 읽은 값을 넘기면 된다 (SocketPlaceOf).
+	void SwordAt(Renderer& r, float hx, float hy, float scale, float rad, float lit);
+
+	// 잔상 한 장. 흐릿한 날만 겹친다.
+	//
+	// 칼날 하나로는 아무리 빨리 돌려도 "휙" 하는 느낌이 나지 않는다 — 방금
+	// 지나온 자리에 이것을 몇 장 덧그려야 속도가 읽힌다.
+	void SwordGhost(Renderer& r, float hx, float hy, float scale, float rad, float alpha);
 }

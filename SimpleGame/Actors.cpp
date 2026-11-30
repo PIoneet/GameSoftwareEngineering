@@ -87,15 +87,297 @@ namespace
 		if (outRate > 2.2f)  outRate = 2.2f;
 	}
 
+	// 소켓 검의 크기. 메시 캐릭터는 1.7 m — 2D 몸통과 같은 키라 배율도 같다.
+	const float SWORD_SCALE = 1.0f;
+
+	// 손 소켓에 얹은 검.
+	//
+	// 팩에는 무기 메쉬가 없다. 소켓 본만 "주무기 자리" 로 비워 두었으므로
+	// (FORMAT.md 5절) 2D 검을 그 자리에 그린다.
+	//
+	// 휘두르는 각도를 **계산하지 않는다.** attack_01 이 이미 팔을 돌리고
+	// 있으니 손 본을 따라가면 된다 — 2D 경로처럼 각도를 따로 만들면 몸과
+	// 검이 서로 다른 동작을 하게 된다.
+	void RenderSocketSword(const RenderContext& ctx, SkinnedPose& pose,
+	                       float wx, float wy, float yaw,
+	                       int clip, float swing, float animTime, float lit)
+	{
+		int socket = ctx.meshes->HandSocket();
+
+		if (socket < 0)
+			return;
+
+		SocketPlace place;
+
+		if (!SocketPlaceOf(pose, socket, ctx.originX, ctx.originY,
+		                   wx, wy, 0.0f, yaw, SWORD_SCALE, place))
+			return;
+
+		// 손은 몸통보다 앞으로 나온다. 액터 깊이로 그리면 가슴 메시가 검을
+		// 깎아낸다 — 손이 실제로 놓인 깊이를 쓴다.
+		ctx.r->SetSpriteDepth(place.depth);
+
+		// ── 잔상 ──
+		// 조금 전의 손 자리를 다시 샘플링해서 가져온다. 2D 경로와 같은
+		// 간격·문턱값을 쓴다. 검을 든 액터는 많지 않아 본을 네 번 더 돌리는
+		// 값은 프레임에 드러나지 않는다.
+		float dur = ctx.meshes->ClipDuration(clip);
+
+		if (swing >= 0.18f && swing < 0.66f && dur > 1e-4f)
+		{
+			for (int i = 1; i <= 4; ++i)
+			{
+				float back = swing - (float)i * 0.042f;
+
+				if (back < 0.16f)
+					break;
+
+				pose.Sample(ctx.meshes->Humanoid(), clip, back * dur);
+
+				SocketPlace ghost;
+
+				if (SocketPlaceOf(pose, socket, ctx.originX, ctx.originY,
+				                  wx, wy, 0.0f, yaw, SWORD_SCALE, ghost))
+				{
+					Draw::SwordGhost(*ctx.r, ghost.sx, ghost.sy, SWORD_SCALE,
+					                 ghost.angle, 0.26f - (float)i * 0.05f);
+				}
+			}
+
+			// 포즈를 제자리로 되돌린다. 샘플링한 채로 두면 다음에 이 포즈를
+			// 읽는 쪽이 과거를 본다.
+			pose.Sample(ctx.meshes->Humanoid(), clip, animTime);
+		}
+
+		Draw::SwordAt(*ctx.r, place.sx, place.sy, SWORD_SCALE, place.angle, lit);
+	}
+
+	// ── 4족 ──
+
+	// 짐승 종류 → 카탈로그의 종.
+	//
+	// 까마귀는 팩에 새 릭이 없어 2D 로 남는다 — 0 을 두면 그리로 떨어진다.
+	const char* BEAST_SPECIES[3] =
+	{
+		"wolf_winterfang",   // BEAST_WOLF  — 겨울이빨늑대
+		"doe_red",           // BEAST_DEER  — 붉은사슴. 기질 gentle, 도망치는 AI 와 맞다
+		0,                   // BEAST_CROW  — 새 릭이 없다
+	};
+
+
+	// ── 휘두르는 동작의 길이(초) ──
+	//
+	// attack_01 의 길이는 **사람 0.70 초 · 짐승 0.80 초**다 (카탈로그의 0.8 은
+	// 짐승 쪽 값이다 — 실제 glTF 를 재서 확인했다). 진행도(0~1)를 그 길이에
+	// 맞춰 돌려야 클립이 제 속도로 움직인다.
+	//
+	// 플레이어만 짧다. 쿨다운이 0.45 초라 0.80 초를 다 쓰면 다음 공격과 겹친다.
+	// 0.40 초면 2 배속으로, 빠르지만 읽히는 속도다 — 앞서 진행도를 0.2 초에
+	// 끝내던 때는 4 배속이 되어 칼이 떨리는 것처럼 보였다.
+	const float PLAYER_SWING_TIME  = 0.40f;   // 쿨다운 0.45 안에 들어간다
+	const float NPC_SWING_TIME     = 0.70f;   // 쿨다운 1.1 — 원래 길이로 돈다
+	const float MONSTER_SWING_TIME = 0.80f;   // 쿨다운 1.2 — 원래 길이로 돈다
+
+	// 날이 목표에 닿는 진행도.
+	//
+	// attack_01 의 손 각도를 재 보면 0.30 에서 가장 뒤로 당겼다가 0.50~0.60
+	// 사이에서 베고 내려온다. 그 사이가 접촉이다. 누르는 순간에 피해를 주면
+	// 칼이 움직이기도 전에 적이 날아간다.
+	const float SWING_CONTACT = 0.40f;
+
+	// 클립을 갈아탈 때 녹이는 시간(초).
+	//
+	// 길면 공격이 뭉개지고 짧으면 튀는 게 보인다. 0.12 초는 7 프레임쯤이다.
+	const float ANIM_BLEND_TIME = 0.12f;
+
+	// 진행도가 이번 프레임에 접촉 지점을 **넘었는가.**
+	//
+	// `>= SWING_CONTACT` 로만 보면 매 프레임 참이 되어 피해가 반복된다.
+	// 그래서 호출하는 쪽이 pending 플래그를 같이 내린다.
+	bool SwingLanded(float swing, bool pending)
+	{
+		return pending && swing >= 0.0f && swing >= SWING_CONTACT;
+	}
+
+	// 클립과 재생 시각을 한 프레임 진행한다.
+	//
+	// syncTime 이 0 이상이면 **진행도가 애니메이션을 끌고 간다** (공격).
+	// 음수면 클립이 스스로 돈다 (걷기·달리기·대기).
+	void AdvanceAnim(float dt, int newClip, float rate, float syncTime,
+	                 int& clip, float& animTime,
+	                 int& prevClip, float& prevTime, float& blend)
+	{
+		if (newClip != clip)
+		{
+			prevClip = clip;
+			prevTime = animTime;
+
+			// 첫 클립은 녹일 이전 자세가 없다.
+			blend = (prevClip >= 0) ? 0.0f : 1.0f;
+
+			clip     = newClip;
+			animTime = 0.0f;
+		}
+
+		if (syncTime >= 0.0f)
+			animTime = syncTime;
+		else
+			animTime += dt * rate;
+
+		if (blend < 1.0f)
+		{
+			// 이전 클립도 계속 돌려야 한다. 멈춰 두면 녹는 동안 한쪽이
+			// 얼어 있어 전환이 끊겨 보인다.
+			prevTime += dt;
+			blend    += dt / ANIM_BLEND_TIME;
+
+			if (blend > 1.0f)
+				blend = 1.0f;
+		}
+	}
+
+	// 전환 중이면 섞어서, 아니면 그대로 샘플링한다.
+	void SamplePose(SkinnedPose& pose, const GltfModel& model,
+	                int clip, float animTime,
+	                int prevClip, float prevTime, float blend)
+	{
+		if (blend < 1.0f && prevClip >= 0)
+			pose.SampleBlended(model, prevClip, prevTime, clip, animTime, blend);
+		else
+			pose.Sample(model, clip, animTime);
+	}
+
+	// 몬스터 → 카탈로그의 종.
+	//
+	// 팩에 슬라임·촉수 메시가 없다. 대신 폐허·오염 쪽 포식자가 있어서 세 마리의
+	// **역할**(약함 · 맷집 · 공격적)을 크기와 기질로 옮겼다. 이름도 같이 바꿨다 —
+	// 사건 기록에 "슬라임" 이라 적히면서 살쾡이가 걸어다니면 거짓말이 된다.
+	//
+	// 되돌리려면 이 표를 0 으로 비우면 2D 슬라임으로 떨어진다.
+	const char* MONSTER_SPECIES[3] =
+	{
+		"lynx_forest",    // 가장 약하고 작다 (scale 0.50)
+		"panther_ruin",   // 맷집. 폐허가 본디 자리다
+		"wolf_tainted",   // 가장 공격적. emit.eldritch 가 붙어 있다
+	};
+
+	// 종을 한 번만 집는다.
+	//
+	// -2 는 "찾아봤지만 없다" 는 뜻이다. 그냥 -1 로 두면 매 프레임 종 목록을
+	// 다시 훑는다.
+	void ResolveCreature(const MeshLibrary* meshes, const char* species, int& lookIndex)
+	{
+		if (lookIndex != -1 || meshes == 0 || species == 0)
+			return;
+
+		if (!meshes->HasCreatures())
+			return;
+
+		int found = meshes->FindCreature(species);
+
+		lookIndex = (found >= 0) ? found : -2;
+	}
+
+	int CreatureFamilyOf(const MeshLibrary* meshes, int lookIndex)
+	{
+		if (meshes == 0 || lookIndex < 0)
+			return -1;
+
+		return meshes->Creature(lookIndex).family;
+	}
+
+	// 짐승 걸음에 맞는 클립과 배속.
+	//
+	// 카탈로그가 클립마다 speed_mps 를 적어 둔다 (walk 1.1 · trot 2.6 · run 6.0).
+	// 네발은 속도에 따라 **걸음 패턴 자체가 바뀐다** — walk 는 네 발을 차례로
+	// 딛고(4박), trot 는 대각선 쌍으로(2박), run 은 모아뛴다. 그래서 사람처럼
+	// 배속만 올리면 안 되고 클립을 갈아야 한다.
+	void PickGait(const MeshLibrary* meshes, int family, float speed, bool attacking,
+	              int& outClip, float& outRate)
+	{
+		outRate = 1.0f;
+
+		if (meshes == 0 || family < 0)
+		{
+			outClip = -1;
+			return;
+		}
+
+		if (attacking)
+		{
+			outClip = meshes->CreatureClip(family, "attack_01");
+			return;
+		}
+
+		if (speed < 0.12f)
+		{
+			outClip = meshes->CreatureClip(family, "idle");
+			return;
+		}
+
+		const char* name;
+		float       ref;
+
+		if (speed > 4.0f)      { name = "run";  ref = 6.0f; }
+		else if (speed > 1.8f) { name = "trot"; ref = 2.6f; }
+		else                   { name = "walk"; ref = 1.1f; }
+
+		outClip = meshes->CreatureClip(family, name);
+		outRate = speed / ref;
+
+		// 너무 느리거나 빠르게 돌리면 걸음이 기괴해진다.
+		if (outRate < 0.45f) outRate = 0.45f;
+		if (outRate > 2.2f)  outRate = 2.2f;
+	}
+
+	// 짐승 한 마리를 그린다. 그렸으면 true — 아니면 호출한 쪽이 2D 로 떨어진다.
+	bool RenderCreature(const RenderContext& ctx, SkinnedPose& pose, bool& poseReady,
+	                    int lookIndex, float wx, float wy, float yaw,
+	                    int clip, float animTime,
+	                    int prevClip, float prevTime, float blend,
+	                    float lit, float h = 0.0f)
+	{
+		if (ctx.meshes == 0 || !ctx.meshes->HasCreatures() || lookIndex < 0)
+			return false;
+
+		const CreatureLook& look = ctx.meshes->Creature(lookIndex);
+
+		if (look.parts.empty() || look.family < 0)
+			return false;
+
+		const GltfModel& model = ctx.meshes->CreatureModel(look.family);
+
+		if (!poseReady)
+			poseReady = pose.Init(model, 0);
+
+		if (!poseReady)
+			return false;
+
+		SamplePose(pose, model, clip, animTime, prevClip, prevTime, blend);
+
+		// 릭은 어깨높이 1 m 로 구워져 있다 (카탈로그 _note). 종별 크기는
+		// scale 로만 준다 — 메시를 다시 굽지 않아도 늑대와 큰뿔사슴이 나온다.
+		ctx.r->DrawSkinned(&look.parts[0], (int)look.parts.size(),
+		                   ctx.originX, ctx.originY,
+		                   wx, wy, h, yaw, look.scale,
+		                   pose.Matrices(), pose.JointCount(),
+		                   look.slotColors, lit);
+
+		return true;
+	}
+
 	// 사건 기록용 이름. 몬스터는 개체 이름이 없으니 종류로 적는다.
+	//
+	// MONSTER_SPECIES 와 짝을 맞춰 둔다 — 화면에 표범이 걸어다니는데 기록에
+	// "초커" 라 적히면 로그가 거짓이 된다.
 	const wchar_t* MonsterLabel(int kind)
 	{
 		switch (kind)
 		{
-		case 1:  return L"스피터";
-		case 2:  return L"초커";
+		case 1:  return L"폐허표범";
+		case 2:  return L"오염된 늑대";
 
-		default: return L"슬라임";
+		default: return L"숲살쾡이";
 		}
 	}
 
@@ -304,7 +586,14 @@ void PlayerActor::Update(float dt, const UpdateContext& ctx)
 
 	if (m_AttackAnim >= 0.0f)
 	{
-		m_AttackAnim += dt * 5.0f;
+		m_AttackAnim += dt / PLAYER_SWING_TIME;
+
+		// 날이 닿는 순간에 피해를 준다. 누른 순간이 아니다.
+		if (SwingLanded(m_AttackAnim, m_HitPending))
+		{
+			m_HitPending = false;
+			LandHit(ctx);
+		}
 
 		if (m_AttackAnim > 1.0f)
 			m_AttackAnim = -1.0f;
@@ -348,22 +637,41 @@ void PlayerActor::Update(float dt, const UpdateContext& ctx)
 	{
 		float rate = 1.0f;
 
+		int clip = -1;
 		PickLocomotion(ctx.meshes, moving ? PLAYER_SPEED : 0.0f,
-		               m_AttackAnim >= 0.0f, m_Clip, rate);
+		               m_AttackAnim >= 0.0f, clip, rate);
 
-		m_AnimTime += dt * rate;
+		// 공격은 **진행도가 애니메이션을 끌고 간다.** m_AnimTime 을 그냥
+		// 이어 쓰면 클립이 바뀌는 순간의 누적값이 그대로 남아 attack_01 이
+		// 아무 위상에서 시작한다 — 칼이 닿는 그림과 피해 판정이 어긋난다.
+		float sync = -1.0f;
+
+		if (m_AttackAnim >= 0.0f && ctx.meshes != 0)
+			sync = m_AttackAnim * ctx.meshes->ClipDuration(clip);
+
+		AdvanceAnim(dt, clip, rate, sync,
+		            m_Clip, m_AnimTime, m_PrevClip, m_PrevTime, m_Blend);
 	}
 
 	// ── 공격 ──
 	if (combatEnabled && Input::Pressed(' ') && m_AttackCd <= 0.0f)
-		DoAttack(ctx);
+		DoAttack();
 }
 
-void PlayerActor::DoAttack(const UpdateContext& ctx)
+// 휘두르기를 시작한다. 피해는 날이 닿을 때(LandHit) 들어간다.
+void PlayerActor::DoAttack()
 {
 	m_AttackCd   = ATTACK_COOLDOWN;
 	m_AttackAnim = 0.0f;
+	m_HitPending = true;
 
+	// Shift 는 **지금** 읽는다. 날이 닿을 때 다시 읽으면 그 사이에 손을
+	// 떼었는지로 주민을 베는지가 갈려, 두 손을 쓰게 한 뜻이 깨진다.
+	m_Rampage = Input::Shift();
+}
+
+void PlayerActor::LandHit(const UpdateContext& ctx)
+{
 	if (ctx.scene == 0 || ctx.stats == 0)
 		return;
 
@@ -399,7 +707,7 @@ void PlayerActor::DoAttack(const UpdateContext& ctx)
 	//
 	// Shift 를 쥐고 휘두르면 그 걸름을 끈다. 누구든 벤다.
 	// 실수로 주민을 베는 일이 없도록 일부러 두 손을 쓰게 했다.
-	bool rampage = Input::Shift();
+	bool rampage = m_Rampage;
 
 	ctx.scene->QueryNear(WorldX(), WorldY(), ATTACK_REACH, ACTOR_NPC, hits);
 
@@ -503,13 +811,21 @@ void PlayerActor::Render(const RenderContext& ctx) const
 
 			if (m_PoseReady)
 			{
-				m_Pose.Sample(ctx.meshes->Humanoid(), m_Clip, m_AnimTime);
+				SamplePose(m_Pose, ctx.meshes->Humanoid(), m_Clip, m_AnimTime,
+				           m_PrevClip, m_PrevTime, m_Blend);
 
 				ctx.r->DrawSkinned(&look.parts[0], (int)look.parts.size(),
 				                   ctx.originX, ctx.originY,
 				                   WorldX(), WorldY(), 0.0f, Heading(), 1.0f,
 				                   m_Pose.Matrices(), m_Pose.JointCount(),
 				                   look.slotColors, lit);
+
+				// 검은 폐허에서만 든다. 마을에서는 애초에 휘두를 수 없다.
+				if (combatEnabled)
+				{
+					RenderSocketSword(ctx, m_Pose, WorldX(), WorldY(), Heading(),
+					                  m_Clip, m_AttackAnim, m_AnimTime, lit);
+				}
 
 				return;
 			}
@@ -540,6 +856,31 @@ NpcActor::NpcActor(const wchar_t* name, int dialogueSet, int witnessId, int look
 	, m_Wander(wander)
 {
 	cullPad = 120.0f;
+}
+
+// 휘두른 칼이 닿았다.
+//
+// 표적은 **지금 다시 읽는다.** 휘두르기를 시작한 뒤 상대가 죽었으면
+// Scene::Reap 이 ForgetActor 로 m_Threat 를 비워 두었으므로 그냥 빗나간다 —
+// 시작할 때 포인터를 복사해 두면 그 정리를 피해 가 버린다.
+void NpcActor::LandSwing(const UpdateContext& ctx)
+{
+	if (m_Threat == 0)
+		return;
+
+	int damage = 2 + (int)(m_Traits.aggression * 4.0f);
+
+	if (m_Threat->Kind() == ACTOR_PLAYER && ctx.player != 0)
+	{
+		ctx.player->Hurt(damage, ctx, m_Name);
+	}
+	else if (m_Threat->Kind() == ACTOR_NPC)
+	{
+		NpcActor* victim = (NpcActor*)m_Threat;
+
+		if (victim->TakeHit(damage, x, y, ctx, m_Name, EV_KILL))
+			m_Threat = 0;
+	}
 }
 
 bool NpcActor::KnowsRumor(unsigned int id) const
@@ -803,7 +1144,13 @@ void NpcActor::Update(float dt, const UpdateContext& ctx)
 
 	if (m_SwingAnim >= 0.0f)
 	{
-		m_SwingAnim += dt * 5.0f;
+		m_SwingAnim += dt / NPC_SWING_TIME;
+
+		if (SwingLanded(m_SwingAnim, m_HitPending))
+		{
+			m_HitPending = false;
+			LandSwing(ctx);
+		}
 
 		if (m_SwingAnim > 1.0f)
 			m_SwingAnim = -1.0f;
@@ -1028,24 +1375,12 @@ void NpcActor::Update(float dt, const UpdateContext& ctx)
 
 		FaceByMovement(dx, dy);
 
+		// 휘두르기만 시작한다. 피해는 날이 닿을 때(LandSwing) 들어간다.
 		if (m_SwingCd <= 0.0f)
 		{
-			m_SwingCd   = 1.1f;
-			m_SwingAnim = 0.0f;
-
-			int damage = 2 + (int)(m_Traits.aggression * 4.0f);
-
-			if (m_Threat->Kind() == ACTOR_PLAYER && ctx.player != 0)
-			{
-				ctx.player->Hurt(damage, ctx, m_Name);
-			}
-			else if (m_Threat->Kind() == ACTOR_NPC)
-			{
-				NpcActor* victim = (NpcActor*)m_Threat;
-
-				if (victim->TakeHit(damage, x, y, ctx, m_Name, EV_KILL))
-					m_Threat = 0;
-			}
+			m_SwingCd    = 1.1f;
+			m_SwingAnim  = 0.0f;
+			m_HitPending = true;
 		}
 
 		break;
@@ -1094,9 +1429,19 @@ void NpcActor::Update(float dt, const UpdateContext& ctx)
 		float rate = 1.0f;
 		float spd  = moving ? ((m_State == AG_HOSTILE) ? NPC_SPEED * 1.7f : NPC_SPEED) : 0.0f;
 
-		PickLocomotion(ctx.meshes, spd, m_SwingAnim >= 0.0f, m_Clip, rate);
+		int clip = -1;
+		PickLocomotion(ctx.meshes, spd, m_SwingAnim >= 0.0f, clip, rate);
 
-		m_AnimTime += dt * rate;
+		// 공격은 **진행도가 애니메이션을 끌고 간다.** m_AnimTime 을 그냥
+		// 이어 쓰면 클립이 바뀌는 순간의 누적값이 그대로 남아 attack_01 이
+		// 아무 위상에서 시작한다 — 칼이 닿는 그림과 피해 판정이 어긋난다.
+		float sync = -1.0f;
+
+		if (m_SwingAnim >= 0.0f && ctx.meshes != 0)
+			sync = m_SwingAnim * ctx.meshes->ClipDuration(clip);
+
+		AdvanceAnim(dt, clip, rate, sync,
+		            m_Clip, m_AnimTime, m_PrevClip, m_PrevTime, m_Blend);
 	}
 }
 
@@ -1134,13 +1479,21 @@ void NpcActor::Render(const RenderContext& ctx) const
 
 			if (m_PoseReady)
 			{
-				m_Pose.Sample(ctx.meshes->Humanoid(), m_Clip, m_AnimTime);
+				SamplePose(m_Pose, ctx.meshes->Humanoid(), m_Clip, m_AnimTime,
+				           m_PrevClip, m_PrevTime, m_Blend);
 
 				ctx.r->DrawSkinned(&look.parts[0], (int)look.parts.size(),
 				                   ctx.originX, ctx.originY,
 				                   WorldX(), WorldY(), 0.0f, Heading(), 1.0f,
 				                   m_Pose.Matrices(), m_Pose.JointCount(),
 				                   look.slotColors, lit);
+
+				// 무장한 원형은 검을 들고 있다 — 산적과 자경단이다.
+				if (m_Armed)
+				{
+					RenderSocketSword(ctx, m_Pose, WorldX(), WorldY(), Heading(),
+					                  m_Clip, m_SwingAnim, m_AnimTime, lit);
+				}
 
 				return;
 			}
@@ -1163,9 +1516,14 @@ void NpcActor::Render(const RenderContext& ctx) const
 BeastActor::BeastActor(int beastKind)
 	: m_BeastKind(beastKind)
 {
-	m_Speed = (beastKind == BEAST_WOLF) ? 2.2f
-	        : (beastKind == BEAST_DEER) ? 2.6f
-	                                    : 1.6f;
+	// 종류가 표의 범위를 넘으면 BEAST_SPECIES 를 넘겨 읽는다.
+	if (m_BeastKind < 0 || m_BeastKind > BEAST_CROW)
+		m_BeastKind = BEAST_CROW;
+
+	m_Speed = (m_BeastKind == BEAST_WOLF) ? 2.2f
+	        : (m_BeastKind == BEAST_DEER) ? 2.6f
+	                                      : 1.6f;
+
 	cullPad = 110.0f;
 }
 
@@ -1228,7 +1586,8 @@ void BeastActor::Update(float dt, const UpdateContext& ctx)
 	float dy = m_TargetY - y;
 	float d  = sqrtf(dx * dx + dy * dy);
 
-	bool moving = false;
+	bool  moving   = false;
+	float curSpeed = 0.0f;
 
 	if (d > 0.15f)
 	{
@@ -1238,12 +1597,34 @@ void BeastActor::Update(float dt, const UpdateContext& ctx)
 		moving = MoveWithCollision(*ctx.world, dx / d * step, dy / d * step, BODY_R * 0.7f);
 
 		if (!moving)
+		{
 			m_WaitTimer = 0.0f;
+		}
 		else
+		{
 			FaceByMovement(dx, dy);
+
+			// 걸음 클립을 고르는 데 쓴다. 벽에 막혀 못 움직였으면 0 이어야
+			// 한다 — 안 그러면 제자리에서 달리는 시늉을 한다.
+			curSpeed = speed;
+		}
 	}
 
 	StepAnim(dt, moving, (m_BeastKind == BEAST_CROW) ? 13.0f : 11.0f);
+
+	// ── 스킨 애니메이션 ──
+	{
+		ResolveCreature(ctx.meshes, BEAST_SPECIES[m_BeastKind], m_LookIndex);
+
+		float rate = 1.0f;
+		int   clip = -1;
+
+		PickGait(ctx.meshes, CreatureFamilyOf(ctx.meshes, m_LookIndex),
+		         curSpeed, false, clip, rate);
+
+		AdvanceAnim(dt, clip, rate, -1.0f,
+		            m_Clip, m_AnimTime, m_PrevClip, m_PrevTime, m_Blend);
+	}
 }
 
 void BeastActor::Render(const RenderContext& ctx) const
@@ -1252,6 +1633,11 @@ void BeastActor::Render(const RenderContext& ctx) const
 	ToScreen(*this, ctx, sx, sy);
 
 	float lit = Draw::LightAt(WorldX(), WorldY(), ctx.viewX, ctx.viewY);
+
+	if (RenderCreature(ctx, m_Pose, m_PoseReady, m_LookIndex,
+	                   WorldX(), WorldY(), Heading(), m_Clip, m_AnimTime,
+	                   m_PrevClip, m_PrevTime, m_Blend, lit))
+		return;
 
 	Draw::Beast(*ctx.r, *ctx.models, sx, sy, lit, ctx.time, m_BeastKind,
 	            facing, WalkPhase(), WalkAmount(), m_Alert);
@@ -1343,6 +1729,21 @@ void MonsterActor::Update(float dt, const UpdateContext& ctx)
 	if (m_HurtFlash > 0.0f)
 		m_HurtFlash -= dt * 3.5f;
 
+	if (m_SwingAnim >= 0.0f)
+	{
+		m_SwingAnim += dt / MONSTER_SWING_TIME;
+
+		// 이빨이 닿는 순간에 피해를 준다. 달려든 순간이 아니다.
+		if (SwingLanded(m_SwingAnim, m_HitPending) && ctx.player != 0)
+		{
+			m_HitPending = false;
+			ctx.player->Hurt(m_Attack, ctx, MonsterLabel(m_MonsterKind));
+		}
+
+		if (m_SwingAnim > 1.0f)
+			m_SwingAnim = -1.0f;
+	}
+
 	// 죽는 중이면 가라앉다가 사라진다.
 	if (m_DeathTimer > 0.0f)
 	{
@@ -1364,7 +1765,8 @@ void MonsterActor::Update(float dt, const UpdateContext& ctx)
 	float dy = ctx.playerY - y;
 	float d  = sqrtf(dx * dx + dy * dy);
 
-	bool moving = false;
+	bool  moving   = false;
+	float curSpeed = 0.0f;
 
 	// 밀려나는 중이면 그것부터 처리한다.
 	if (fabsf(m_KnockX) + fabsf(m_KnockY) > 0.01f)
@@ -1385,16 +1787,42 @@ void MonsterActor::Update(float dt, const UpdateContext& ctx)
 			moving = MoveWithCollision(*ctx.world, dx / d * step, dy / d * step, BODY_R * 0.8f);
 
 			if (moving)
+			{
 				FaceByMovement(dx, dy);
+
+				curSpeed = m_Speed;
+			}
 		}
 		else if (m_AttackCd <= 0.0f && ctx.player != 0)
 		{
-			ctx.player->Hurt(m_Attack, ctx, MonsterLabel(m_MonsterKind));
-			m_AttackCd = 1.2f;
+			// 달려드는 동작만 시작한다. 피해는 이빨이 닿을 때 들어간다.
+			m_AttackCd   = 1.2f;
+			m_SwingAnim  = 0.0f;
+			m_HitPending = true;
 		}
 	}
 
 	StepAnim(dt, moving, 9.0f);
+
+	// ── 스킨 애니메이션 ──
+	{
+		ResolveCreature(ctx.meshes, MONSTER_SPECIES[m_MonsterKind], m_LookIndex);
+
+		int   family = CreatureFamilyOf(ctx.meshes, m_LookIndex);
+		float rate   = 1.0f;
+		int   clip   = -1;
+
+		PickGait(ctx.meshes, family, curSpeed, m_SwingAnim >= 0.0f, clip, rate);
+
+		// 공격은 진행도가 애니메이션을 끌고 간다 — 사람 쪽과 같은 이유다.
+		float sync = -1.0f;
+
+		if (m_SwingAnim >= 0.0f && ctx.meshes != 0)
+			sync = m_SwingAnim * ctx.meshes->CreatureClipDuration(family, clip);
+
+		AdvanceAnim(dt, clip, rate, sync,
+		            m_Clip, m_AnimTime, m_PrevClip, m_PrevTime, m_Blend);
+	}
 }
 
 void MonsterActor::Render(const RenderContext& ctx) const
@@ -1405,13 +1833,24 @@ void MonsterActor::Render(const RenderContext& ctx) const
 	float lit = Draw::LightAt(WorldX(), WorldY(), ctx.viewX, ctx.viewY);
 
 	// 죽는 중이면 가라앉으며 어두워진다.
+	float sink = 0.0f;
+
 	if (m_DeathTimer > 0.0f)
 	{
 		float t = Clamp01(m_DeathTimer / 0.5f);
 
-		sy  += (1.0f - t) * 8.0f;
+		sink = (1.0f - t) * 8.0f;
+		sy  += sink;
 		lit *= t;
 	}
+
+	// 가라앉는 만큼 높이를 내린다. 스프라이트는 화면 y 를 밀면 되지만 메시는
+	// 월드 높이를 받으므로 픽셀을 타일로 되돌려야 한다 (1 타일 = TILE_H px).
+	if (RenderCreature(ctx, m_Pose, m_PoseReady, m_LookIndex,
+	                   WorldX(), WorldY(), Heading(), m_Clip, m_AnimTime,
+	                   m_PrevClip, m_PrevTime, m_Blend, lit,
+	                   -sink / TILE_H))
+		return;
 
 	Draw::Monster(*ctx.r, *ctx.models, sx, sy, lit, ctx.time, m_MonsterKind,
 	              facing, WalkPhase(), WalkAmount(), m_HurtFlash);

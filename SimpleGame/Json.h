@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstring>   // strncmp — MSVC 는 다른 헤더를 타고 들어오지만 운에 맡길 일이 아니다
 #include <string>
 #include <utility>
 #include <vector>

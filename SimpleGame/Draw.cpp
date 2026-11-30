@@ -631,68 +631,30 @@ namespace
 	}
 }
 
-void Draw::Sword(Renderer& r, float sx, float sy, float scale, int facing,
-                 float progress, float lit)
+void Draw::SwordGhost(Renderer& r, float hx, float hy, float scale, float rad, float alpha)
+{
+	const float blade = 26.0f * scale;
+	const float thick =  3.0f * scale;
+
+	r.DrawQuadRot(hx + sinf(rad) * blade * 0.5f,
+	              hy - cosf(rad) * blade * 0.5f,
+	              thick * 0.85f, blade, rad,
+	              0.90f, 0.94f, 1.00f, alpha);
+}
+
+void Draw::SwordAt(Renderer& r, float hx, float hy, float scale, float rad, float lit)
 {
 	const float s = scale;
-
-	float rad = SwingAngle(progress) * SWORD_TO_RAD * (float)facing;
 
 	// 칼끝이 향하는 방향. 각도가 0 이면 (0, -1) — 화면 위쪽이다.
 	float dx =  sinf(rad);
 	float dy = -cosf(rad);
 
-	// 쥔 손 — 가슴 높이의 앞쪽 손
-	float hx = sx + (float)facing * 8.5f * s;
-	float hy = sy - 20.5f * s;
-
 	const float blade = 26.0f * s;
 	const float thick =  3.0f * s;
+	const float grip  =  7.5f * s;
 
-	// ── 베고 지나간 자리 ──
-	// 칼끝이 훑은 호를 구슬로 이어 남긴다. 최근에 지나간 쪽일수록 진하다.
-	if (progress >= SWING_RAISE_END && progress < 0.72f)
-	{
-		float fade = 1.0f - (progress - SWING_RAISE_END) / (0.72f - SWING_RAISE_END);
-
-		for (int i = 0; i < 9; ++i)
-		{
-			float k = (float)i / 8.0f;
-			float t = SWING_RAISE_END + (progress - SWING_RAISE_END) * k;
-			float a = SwingAngle(t) * SWORD_TO_RAD * (float)facing;
-
-			r.DrawEllipse(hx + sinf(a) * blade * 0.96f,
-			              hy - cosf(a) * blade * 0.96f,
-			              6.0f * s, 6.0f * s,
-			              1.00f, 0.95f, 0.78f, 0.26f * k * fade);
-		}
-	}
-
-	// ── 잔상 ──
-	// 칼날 한 장만으로는 아무리 빨리 돌려도 "휙" 하는 느낌이 나지 않는다.
-	// 방금 지나온 각도에 흐릿한 칼날을 겹쳐 둔다.
-	if (progress >= 0.18f && progress < 0.66f)
-	{
-		for (int i = 1; i <= 4; ++i)
-		{
-			float back = progress - (float)i * 0.042f;
-
-			if (back < 0.16f)
-				break;
-
-			float a = SwingAngle(back) * SWORD_TO_RAD * (float)facing;
-
-			r.DrawQuadRot(hx + sinf(a) * blade * 0.5f,
-			              hy - cosf(a) * blade * 0.5f,
-			              thick * 0.85f, blade, a,
-			              0.90f, 0.94f, 1.00f, 0.26f - (float)i * 0.05f);
-		}
-	}
-
-	// ── 칼 ──
 	// 자루 → 자루 끝 → 코등이 → 날 → 날의 빛 → 칼끝 순으로 겹친다.
-	const float grip = 7.5f * s;
-
 	r.DrawQuadRot(hx - dx * grip * 0.5f, hy - dy * grip * 0.5f,
 	              2.9f * s, grip, rad,
 	              0.20f * lit, 0.14f * lit, 0.10f * lit);
@@ -716,4 +678,56 @@ void Draw::Sword(Renderer& r, float sx, float sy, float scale, int facing,
 	r.DrawQuadRot(hx + dx * (blade + 2.0f * s), hy + dy * (blade + 2.0f * s),
 	              thick * 0.52f, 5.0f * s, rad,
 	              0.80f * lit + 0.16f, 0.84f * lit + 0.16f, 0.90f * lit + 0.18f);
+}
+
+void Draw::Sword(Renderer& r, float sx, float sy, float scale, int facing,
+                 float progress, float lit)
+{
+	const float s = scale;
+
+	float rad = SwingAngle(progress) * SWORD_TO_RAD * (float)facing;
+
+	// 쥔 손 — 가슴 높이의 앞쪽 손
+	float hx = sx + (float)facing * 8.5f * s;
+	float hy = sy - 20.5f * s;
+
+	const float blade = 26.0f * s;
+
+	// ── 베고 지나간 자리 ──
+	// 칼끝이 훑은 호를 구슬로 이어 남긴다. 최근에 지나간 쪽일수록 진하다.
+	if (progress >= SWING_RAISE_END && progress < 0.72f)
+	{
+		float fade = 1.0f - (progress - SWING_RAISE_END) / (0.72f - SWING_RAISE_END);
+
+		for (int i = 0; i < 9; ++i)
+		{
+			float k = (float)i / 8.0f;
+			float t = SWING_RAISE_END + (progress - SWING_RAISE_END) * k;
+			float a = SwingAngle(t) * SWORD_TO_RAD * (float)facing;
+
+			r.DrawEllipse(hx + sinf(a) * blade * 0.96f,
+			              hy - cosf(a) * blade * 0.96f,
+			              6.0f * s, 6.0f * s,
+			              1.00f, 0.95f, 0.78f, 0.26f * k * fade);
+		}
+	}
+
+	// ── 잔상 ──
+	// 방금 지나온 각도에 흐릿한 칼날을 겹쳐 둔다.
+	if (progress >= 0.18f && progress < 0.66f)
+	{
+		for (int i = 1; i <= 4; ++i)
+		{
+			float back = progress - (float)i * 0.042f;
+
+			if (back < 0.16f)
+				break;
+
+			float a = SwingAngle(back) * SWORD_TO_RAD * (float)facing;
+
+			SwordGhost(r, hx, hy, scale, a, 0.26f - (float)i * 0.05f);
+		}
+	}
+
+	SwordAt(r, hx, hy, scale, rad, lit);
 }

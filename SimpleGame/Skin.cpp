@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "Skin.h"
+#include "IsoMath.h"
 
 #include <cmath>
 #include <cstring>
@@ -84,6 +85,14 @@ namespace
 
 		return (int)times.size() - 1;
 	}
+
+	// 자세를 섞을 때 쓰는 임시 자리.
+	//
+	// 액터마다 들고 있으면 1 만 개 × 2.5 KB 가 된다. 섞는 일은 한 번에 한
+	// 액터뿐이고 렌더는 한 스레드라 공유해도 된다.
+	std::vector<float> g_BlendT;
+	std::vector<float> g_BlendR;
+	std::vector<float> g_BlendS;
 
 	// 쿼터니언 보간.
 	//
@@ -183,11 +192,12 @@ bool SkinnedPose::Init(const GltfModel& model, int skinIndex)
 	return true;
 }
 
-void SkinnedPose::Sample(const GltfModel& model, int animIndex, float time)
+// 클립을 읽어 노드마다의 지역 TRS 를 채운다. 전역 행렬은 만들지 않는다.
+//
+// 섞기 때문에 갈라 두었다 — 두 클립의 **지역** 값을 섞은 뒤에 한 번만
+// 계층을 훑어야 한다.
+void SkinnedPose::SampleLocals(const GltfModel& model, int animIndex, float time)
 {
-	if (m_JointCount <= 0)
-		return;
-
 	const size_t nodes = model.Nodes().size();
 
 	// ── 1) 기본 TRS 로 되돌린다 ──
@@ -201,57 +211,63 @@ void SkinnedPose::Sample(const GltfModel& model, int animIndex, float time)
 		for (int k = 0; k < 3; ++k) m_S[i * 3 + k] = n.scale[k];
 	}
 
+	if (animIndex < 0 || animIndex >= (int)model.Animations().size())
+		return;
+
 	// ── 2) 클립 샘플링 ──
-	if (animIndex >= 0 && animIndex < (int)model.Animations().size())
+	const GltfAnimation& anim = model.Animations()[animIndex];
+
+	float t = time;
+
+	if (anim.duration > 1e-6f)
 	{
-		const GltfAnimation& anim = model.Animations()[animIndex];
+		t = fmodf(time, anim.duration);
 
-		float t = time;
+		if (t < 0.0f)
+			t += anim.duration;
+	}
 
-		if (anim.duration > 1e-6f)
+	for (size_t c = 0; c < anim.channels.size(); ++c)
+	{
+		const GltfChannel& ch = anim.channels[c];
+
+		if (ch.node < 0 || ch.node >= (int)nodes || ch.times.empty())
+			continue;
+
+		int   comps = (ch.path == GLTF_ROTATION) ? 4 : 3;
+		float frac  = 0.0f;
+		int   k0    = FindKey(ch.times, t, frac);
+		int   k1    = (k0 + 1 < (int)ch.times.size()) ? k0 + 1 : k0;
+
+		if ((k1 + 1) * comps > (int)ch.values.size())
+			continue;
+
+		const float* a = &ch.values[(size_t)k0 * comps];
+		const float* b = &ch.values[(size_t)k1 * comps];
+
+		// STEP 은 보간하지 않는다 — base 클립만 해당한다.
+		if (ch.step)
+			frac = 0.0f;
+
+		if (ch.path == GLTF_ROTATION)
 		{
-			t = fmodf(time, anim.duration);
-
-			if (t < 0.0f)
-				t += anim.duration;
+			NLerp(a, b, frac, &m_R[(size_t)ch.node * 4]);
 		}
-
-		for (size_t c = 0; c < anim.channels.size(); ++c)
+		else
 		{
-			const GltfChannel& ch = anim.channels[c];
+			float* dst = (ch.path == GLTF_SCALE) ? &m_S[(size_t)ch.node * 3]
+			                                     : &m_T[(size_t)ch.node * 3];
 
-			if (ch.node < 0 || ch.node >= (int)nodes || ch.times.empty())
-				continue;
-
-			int   comps = (ch.path == GLTF_ROTATION) ? 4 : 3;
-			float frac  = 0.0f;
-			int   k0    = FindKey(ch.times, t, frac);
-			int   k1    = (k0 + 1 < (int)ch.times.size()) ? k0 + 1 : k0;
-
-			if ((k1 + 1) * comps > (int)ch.values.size())
-				continue;
-
-			const float* a = &ch.values[(size_t)k0 * comps];
-			const float* b = &ch.values[(size_t)k1 * comps];
-
-			// STEP 은 보간하지 않는다 — base 클립만 해당한다.
-			if (ch.step)
-				frac = 0.0f;
-
-			if (ch.path == GLTF_ROTATION)
-			{
-				NLerp(a, b, frac, &m_R[(size_t)ch.node * 4]);
-			}
-			else
-			{
-				float* dst = (ch.path == GLTF_SCALE) ? &m_S[(size_t)ch.node * 3]
-				                                     : &m_T[(size_t)ch.node * 3];
-
-				for (int k = 0; k < 3; ++k)
-					dst[k] = a[k] + (b[k] - a[k]) * frac;
-			}
+			for (int k = 0; k < 3; ++k)
+				dst[k] = a[k] + (b[k] - a[k]) * frac;
 		}
 	}
+}
+
+// 지역 TRS 를 계층으로 합쳐 전역 행렬과 본 행렬을 만든다.
+void SkinnedPose::BuildGlobals(const GltfModel& model)
+{
+	const size_t nodes = model.Nodes().size();
 
 	// ── 3) 전역 행렬 ──
 	for (size_t o = 0; o < m_Order.size(); ++o)
@@ -286,4 +302,147 @@ void SkinnedPose::Sample(const GltfModel& model, int animIndex, float time)
 		else
 			memcpy(&m_Joint[j * 16], &m_Global[(size_t)node * 16], sizeof(float) * 16);
 	}
+}
+
+void SkinnedPose::Sample(const GltfModel& model, int animIndex, float time)
+{
+	if (m_JointCount <= 0)
+		return;
+
+	SampleLocals(model, animIndex, time);
+	BuildGlobals(model);
+}
+
+// 두 클립을 섞는다.
+//
+// **지역 TRS 를 섞는다.** 전역 행렬이나 본 행렬을 섞으면 회전의 호가 현으로
+// 눌려 뼈가 줄어든다 — 실제로 재 보니 걷기에서 달리기로 넘어갈 때 54 %,
+// 최악은 68 % 까지 짧아졌다. 팔다리가 접히는 것이 그대로 보인다.
+//
+// 지역 값을 섞고 계층을 한 번 다시 훑으면 뼈 길이가 그대로 보존된다 —
+// 회전은 nlerp 로, 위치·크기는 선형으로 섞는다.
+void SkinnedPose::SampleBlended(const GltfModel& model,
+                                int fromAnim, float fromTime,
+                                int toAnim, float toTime, float t)
+{
+	if (m_JointCount <= 0)
+		return;
+
+	if (t <= 0.0f)
+	{
+		Sample(model, fromAnim, fromTime);
+		return;
+	}
+
+	if (t >= 1.0f)
+	{
+		Sample(model, toAnim, toTime);
+		return;
+	}
+
+	const size_t nodes = model.Nodes().size();
+
+	SampleLocals(model, fromAnim, fromTime);
+
+	if (g_BlendT.size() < nodes * 3)
+	{
+		g_BlendT.resize(nodes * 3);
+		g_BlendR.resize(nodes * 4);
+		g_BlendS.resize(nodes * 3);
+	}
+
+	memcpy(&g_BlendT[0], &m_T[0], sizeof(float) * nodes * 3);
+	memcpy(&g_BlendR[0], &m_R[0], sizeof(float) * nodes * 4);
+	memcpy(&g_BlendS[0], &m_S[0], sizeof(float) * nodes * 3);
+
+	SampleLocals(model, toAnim, toTime);
+
+	for (size_t i = 0; i < nodes; ++i)
+	{
+		for (int k = 0; k < 3; ++k)
+		{
+			float* tv = &m_T[i * 3 + k];
+			float* sv = &m_S[i * 3 + k];
+
+			*tv = g_BlendT[i * 3 + k] + (*tv - g_BlendT[i * 3 + k]) * t;
+			*sv = g_BlendS[i * 3 + k] + (*sv - g_BlendS[i * 3 + k]) * t;
+		}
+
+		float blended[4];
+		NLerp(&g_BlendR[i * 4], &m_R[i * 4], t, blended);
+
+		for (int k = 0; k < 4; ++k)
+			m_R[i * 4 + k] = blended[k];
+	}
+
+	BuildGlobals(model);
+}
+
+const float* SkinnedPose::NodeGlobal(int node) const
+{
+	if (node < 0 || (size_t)(node + 1) * 16 > m_Global.size())
+		return 0;
+
+	return &m_Global[(size_t)node * 16];
+}
+
+bool SocketPlaceOf(const SkinnedPose& pose, int node,
+                   float originX, float originY,
+                   float wx, float wy, float h, float yaw, float scale,
+                   SocketPlace& out)
+{
+	const float* m = pose.NodeGlobal(node);
+
+	if (m == 0)
+		return false;
+
+	float cs = cosf(yaw);
+	float sn = sinf(yaw);
+
+	// ── 쥔 자리 ──
+	// 열 3 이 위치다. glTF 는 Y-up, 게임은 Z-up 이라 (x, -z, y) 로 받는다.
+	float px = m[12] * scale;
+	float py = m[13] * scale;
+	float pz = m[14] * scale;
+
+	float gx = px;
+	float gy = -pz;
+	float gz = py;
+
+	float rx = gx * cs - gy * sn;
+	float ry = gx * sn + gy * cs;
+
+	gx = wx + rx;
+	gy = wy + ry;
+	gz = h  + gz;
+
+	// MeshSkin.vs 와 **같은 식**이다. 높이는 TILE_H 를 곱해 픽셀로 바꾼다 —
+	// IsoScreenY 는 이미 픽셀인 z 를 받으므로 여기서 직접 쓴다.
+	out.sx    = originX + (gx - gy) * (TILE_W * 0.5f);
+	out.sy    = originY + (gx + gy) * (TILE_H * 0.5f) - gz * TILE_H;
+	out.depth = gx + gy;
+
+	// ── 날이 향하는 곳 ──
+	// 소켓의 국소 +X 다. 바인드 포즈에서 이 축의 화면 각도가 116.6도 인데,
+	// 2D 검이 손으로 맞춰 둔 준비 자세(118도)와 사실상 같다 — 리그가 검을
+	// 염두에 두고 축을 정렬해 둔 것이라, 다른 축을 고를 이유가 없다.
+	float ax = m[0];
+	float ay = m[1];
+	float az = m[2];
+
+	float dgx = ax;
+	float dgy = -az;
+	float dgz = ay;
+
+	float drx = dgx * cs - dgy * sn;
+	float dry = dgx * sn + dgy * cs;
+
+	// 방향은 델타라 원점도 월드 위치도 더하지 않는다.
+	float ddx = (drx - dry) * (TILE_W * 0.5f);
+	float ddy = (drx + dry) * (TILE_H * 0.5f) - dgz * TILE_H;
+
+	// Draw::Sword 의 규약 — 각도 0 이면 칼끝이 (0, -1), 곧 화면 위쪽이다.
+	out.angle = atan2f(ddx, -ddy);
+
+	return true;
 }

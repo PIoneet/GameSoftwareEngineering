@@ -69,6 +69,28 @@ protected:
 	float m_WalkAmount = 0.0f;
 	float m_Seed       = 0.0f;
 	float m_Heading    = 0.0f;
+
+	// ── 스킨 메시 (Resource 팩) ──
+	//
+	// 포즈는 **보이는 액터만** 만든다. 그래서 Render 안에서 샘플링하고,
+	// Render 가 const 라 mutable 로 둔다. 액터 1 만 개 × 본 29~34 개를 매
+	// 프레임 돌리면 비싸지만, 화면에 드는 건 보통 스무 명 안팎이다.
+	//
+	// 사람도 짐승도 같은 상태를 쓴다 — 어느 모델의 포즈인지는 파생 클래스가
+	// 안다(사람은 Humanoid, 짐승은 과별 모델).
+	mutable SkinnedPose m_Pose;
+	mutable bool        m_PoseReady = false;
+
+	mutable int m_LookIndex = -1;   // 프리셋 번호 — 처음 그릴 때 정해진다
+
+	int   m_Clip     = -1;          // 지금 재생 중인 클립
+	float m_AnimTime = 0.0f;
+
+	// 전환 — 클립이 바뀌면 이전 자세를 짧게 겹쳐 녹인다.
+	// m_Blend 가 1 이면 전환이 끝난 상태다.
+	int   m_PrevClip = -1;
+	float m_PrevTime = 0.0f;
+	float m_Blend    = 1.0f;
 };
 
 
@@ -107,24 +129,20 @@ public:
 	int kills = 0;
 
 private:
-	void DoAttack(const UpdateContext& ctx);
+	// 휘두르기 시작과 실제 타격이 갈려 있다 — 피해는 날이 닿을 때 들어간다.
+	void DoAttack();
+	void LandHit(const UpdateContext& ctx);
 
 	float m_AttackCd   = 0.0f;
 	float m_AttackAnim = -1.0f;   // 0~1 진행. 음수면 공격 중이 아님.
 	float m_HurtFlash  = 0.0f;
 
-	// ── 스킨 메시 (Resource 팩) ──
+	// 타격은 날이 닿는 순간에 들어간다. 누른 순간이 아니다.
 	//
-	// 포즈는 **보이는 액터만** 만든다. 그래서 Render 안에서 샘플링하고,
-	// Render 가 const 라 mutable 로 둔다. NPC 115 명 × 본 29 개를 매 프레임
-	// 돌리면 비싸지만, 화면에 드는 건 보통 스무 명 안팎이다.
-	mutable SkinnedPose m_Pose;
-	mutable bool        m_PoseReady = false;
-
-	mutable int m_LookIndex = -1;   // CharacterLook 번호 — 처음 그릴 때 정해진다
-
-	int   m_Clip     = -1;          // 지금 재생 중인 클립
-	float m_AnimTime = 0.0f;
+	// Shift 는 **누를 때** 읽어 둔다. 닿을 때 다시 읽으면 그 사이에 손을
+	// 떼었는지에 따라 주민을 베거나 안 베게 되어, 두 손을 쓰게 한 뜻이 깨진다.
+	bool m_HitPending = false;
+	bool m_Rampage    = false;
 };
 
 
@@ -194,6 +212,9 @@ public:
 	unsigned int rumor[RUMOR_CAP] = { 0, 0, 0 };
 
 	bool KnowsRumor(unsigned int id) const;
+
+	// 휘두른 칼이 닿는 순간의 타격. Update 가 진행도를 보고 부른다.
+	void LandSwing(const UpdateContext& ctx);
 	void LearnRumor(unsigned int id);
 
 private:
@@ -249,18 +270,7 @@ private:
 	float m_HurtFlash   = 0.0f;
 	float m_DeathTimer  = 0.0f;
 
-	// ── 스킨 메시 (Resource 팩) ──
-	//
-	// 포즈는 **보이는 액터만** 만든다. 그래서 Render 안에서 샘플링하고,
-	// Render 가 const 라 mutable 로 둔다. NPC 115 명 × 본 29 개를 매 프레임
-	// 돌리면 비싸지만, 화면에 드는 건 보통 스무 명 안팎이다.
-	mutable SkinnedPose m_Pose;
-	mutable bool        m_PoseReady = false;
-
-	mutable int m_LookIndex = -1;   // CharacterLook 번호 — 처음 그릴 때 정해진다
-
-	int   m_Clip     = -1;          // 지금 재생 중인 클립
-	float m_AnimTime = 0.0f;
+	bool  m_HitPending  = false;   // 날이 닿을 때 들어간다
 };
 
 
@@ -324,6 +334,8 @@ private:
 	float m_Speed;
 	float m_AggroRange;
 	float m_AttackCd   = 0.0f;
+	float m_SwingAnim  = -1.0f;   // 0~1 진행. 음수면 공격 중이 아님.
+	bool  m_HitPending = false;   // 이빨이 닿을 때 들어간다
 	float m_HurtFlash  = 0.0f;
 	float m_KnockX     = 0.0f;
 	float m_KnockY     = 0.0f;

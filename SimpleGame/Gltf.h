@@ -125,6 +125,9 @@ public:
 	// 이름으로 클립을 찾는다 (walk, run, idle, attack_01 ...). 없으면 -1.
 	int FindAnimation(const char* name) const;
 
+	// 이름으로 노드를 찾는다. 소켓 본(sk_hand_R 등)을 집는 데 쓴다. 없으면 -1.
+	int FindNode(const char* name) const;
+
 	// 마지막 실패 이유. 로그에 찍을 때 쓴다.
 	const char* Error() const { return m_Error.c_str(); }
 

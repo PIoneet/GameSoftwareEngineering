@@ -21,11 +21,33 @@ public:
 	// 클립을 time 위치에서 샘플링한다. time 은 클립 길이로 나머지 연산된다.
 	void Sample(const GltfModel& model, int animIndex, float time);
 
+	// 두 클립 사이를 섞는다. t 는 0(from) ~ 1(to).
+	//
+	// 섞지 않으면 걷다가 베는 순간 자세가 **튄다** — 걷기 중간 프레임에서
+	// 공격 0 프레임으로 한 프레임에 건너뛰기 때문이다.
+	//
+	// **지역 TRS 를 섞는다.** 본 행렬을 그대로 섞으면 회전의 호가 현으로
+	// 눌려 뼈가 줄어든다 — 재 보니 걷기에서 달리기로 넘어갈 때 54 %,
+	// 최악은 68 % 까지 짧아졌다. 지역 값을 섞고 계층을 다시 훑으면 길이가
+	// 그대로 보존된다.
+	void SampleBlended(const GltfModel& model,
+	                   int fromAnim, float fromTime,
+	                   int toAnim, float toTime, float t);
+
 	// 본 행렬 팔레트. 16 * JointCount 개.
 	const float* Matrices()  const { return m_Joint; }
 	int          JointCount() const { return m_JointCount; }
 
+	// 노드의 전역 행렬 — 역바인드를 곱하기 **전**의 값이다. 정점을 옮기는 데는
+	// 쓸 수 없고, 소켓 본이 지금 어디에 있는지 읽는 용도다. 없으면 0.
+	const float* NodeGlobal(int node) const;
+
 private:
+	// 클립을 읽어 지역 TRS 만 채운다 / 그것을 계층으로 합친다.
+	// 섞을 때 두 클립의 지역 값을 먼저 섞어야 해서 갈라 두었다.
+	void SampleLocals(const GltfModel& model, int animIndex, float time);
+	void BuildGlobals(const GltfModel& model);
+
 	int m_Skin       = -1;
 	int m_JointCount = 0;
 
@@ -41,3 +63,26 @@ private:
 
 	float m_Joint[MAX_JOINTS * 16];
 };
+
+
+// 소켓 본에 붙은 물건이 놓일 자리.
+//
+// 팩은 소켓을 **메쉬 없는 본**으로 두고 "월드 행렬을 가져와 소품을 곱해라" 고만
+// 한다(FORMAT.md 5절). 우리에게는 아직 무기 메쉬가 없어서 2D 검을 그 자리에
+// 얹는다 — 그래서 3D 행렬이 아니라 화면 좌표와 각도로 환산해 받는다.
+struct SocketPlace
+{
+	float sx    = 0.0f;   // 쥔 자리의 화면 좌표
+	float sy    = 0.0f;
+	float depth = 0.0f;   // x + y. 스프라이트 깊이에 그대로 넘긴다
+	float angle = 0.0f;   // 날이 향하는 화면 각도. 0 이 위쪽, 시계 방향이 +
+};
+
+// 소켓 본의 지금 자리를 화면으로 환산한다.
+//
+// 인자 순서는 Renderer::DrawSkinned 와 같게 맞췄다 — 같은 캐릭터를 두 번
+// 기술하는 셈이라, 하나만 고치고 다른 쪽을 잊는 일이 없어야 한다.
+bool SocketPlaceOf(const SkinnedPose& pose, int node,
+                   float originX, float originY,
+                   float wx, float wy, float h, float yaw, float scale,
+                   SocketPlace& out);

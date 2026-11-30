@@ -453,6 +453,18 @@ int GltfModel::FindAnimation(const char* name) const
 	return -1;
 }
 
+int GltfModel::FindNode(const char* name) const
+{
+	if (name == 0)
+		return -1;
+
+	for (size_t i = 0; i < m_Nodes.size(); ++i)
+		if (m_Nodes[i].name == name)
+			return (int)i;
+
+	return -1;
+}
+
 int GltfModel::FindMesh(const char* name) const
 {
 	if (name == 0)

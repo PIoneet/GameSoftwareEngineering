@@ -70,6 +70,7 @@ void MeshLibrary::LoadAll(Renderer& r)
 
 	// 캐릭터는 스킨이 걸려 있어 올리는 경로가 다르다.
 	LoadHumanoid(r);
+	LoadCreatures(r);
 
 	m_Ready = !m_Names.empty();
 
@@ -170,6 +171,8 @@ void MeshLibrary::LoadHumanoid(Renderer& r)
 	if (m_PartIds.empty())
 		return;
 
+	m_HandSocket = m_Humanoid.FindNode("sk_hand_R");
+
 	// ── 프리셋 ──
 	JsonValue cat;
 	bool      ok = false;
@@ -262,9 +265,9 @@ void MeshLibrary::LoadHumanoid(Renderer& r)
 		m_Looks.push_back(look);
 	}
 
-	printf("[MESH] 캐릭터 파츠 %d 개, 프리셋 %d 명, 클립 %d 개\n",
+	printf("[MESH] 캐릭터 파츠 %d 개, 프리셋 %d 명, 클립 %d 개, 손 소켓 %d\n",
 	       (int)m_PartIds.size(), (int)m_Looks.size(),
-	       (int)m_Humanoid.Animations().size());
+	       (int)m_Humanoid.Animations().size(), m_HandSocket);
 }
 
 const CharacterLook& MeshLibrary::Look(int i) const
@@ -275,6 +278,200 @@ const CharacterLook& MeshLibrary::Look(int i) const
 		return empty;
 
 	return m_Looks[i];
+}
+
+float MeshLibrary::ClipDuration(int clip) const
+{
+	if (clip < 0 || clip >= (int)m_Humanoid.Animations().size())
+		return 0.0f;
+
+	return m_Humanoid.Animations()[clip].duration;
+}
+
+// 4족 세 과와 종 목록을 읽어 올린다.
+//
+// 사람과 다른 점 둘. (1) 파일이 과별로 갈려 있어 모델을 셋 든다. (2) 색이
+// 팔레트 번호가 아니라 RGB 로 바로 적혀 있어 색인을 거치지 않는다.
+void MeshLibrary::LoadCreatures(Renderer& r)
+{
+	const char* FAMILY[CRE_FAMILY_COUNT] = { "canine", "cervid", "feline" };
+
+	int loaded = 0;
+
+	for (int f = 0; f < CRE_FAMILY_COUNT; ++f)
+	{
+		for (int i = 0; i < ROOT_COUNT; ++i)
+		{
+			std::string path = std::string(ROOTS[i]) + "creatures/" + FAMILY[f] + ".gltf";
+
+			if (m_CreModel[f].Load(path.c_str()))
+				break;
+		}
+
+		if (!m_CreModel[f].Loaded())
+			continue;
+
+		for (size_t m = 0; m < m_CreModel[f].Meshes().size(); ++m)
+		{
+			int id = r.UploadSkinnedMesh(m_CreModel[f].Meshes()[m], m_CreModel[f].Materials());
+
+			if (id < 0)
+				continue;
+
+			m_CrePartNames[f].push_back(m_CreModel[f].Meshes()[m].name);
+			m_CrePartIds[f].push_back(id);
+		}
+
+		if (!m_CrePartIds[f].empty())
+			++loaded;
+	}
+
+	if (loaded == 0)
+		return;
+
+	// ── 종 목록 ──
+	JsonValue cat;
+	bool      ok = false;
+
+	for (int i = 0; i < ROOT_COUNT && !ok; ++i)
+	{
+		// 카탈로그는 export 가 아니라 data 밑에 있다.
+		std::string path = std::string(ROOTS[i]);
+		size_t      cut  = path.rfind("export/");
+
+		if (cut != std::string::npos)
+			path = path.substr(0, cut) + "data/creature_catalog.json";
+
+		ok = JsonParseFile(path.c_str(), cat);
+	}
+
+	if (!ok)
+	{
+		printf("[MESH] creature_catalog.json 을 찾지 못했습니다 — 짐승은 2D 로 그립니다\n");
+		return;
+	}
+
+	const JsonValue* species = cat.Arr("species");
+
+	if (species == 0)
+		return;
+
+	const char* SLOT_KEY[3] = { "fur_main", "fur_belly", "eye" };
+
+	for (size_t s = 0; s < species->arr.size(); ++s)
+	{
+		const JsonValue& sp = species->arr[s];
+
+		CreatureLook look;
+		look.id      = sp.Str("id");
+		look.label   = sp.Str("label");
+		look.counter = sp.Str("counter");
+		look.scale   = (float)sp.Num("scale", 1.0);
+
+		std::string fam = sp.Str("family");
+
+		for (int f = 0; f < CRE_FAMILY_COUNT; ++f)
+			if (fam == FAMILY[f])
+				look.family = f;
+
+		if (look.family < 0 || m_CrePartIds[look.family].empty())
+			continue;
+
+		const JsonValue* meshes = sp.Arr("meshes");
+
+		if (meshes != 0)
+		{
+			for (size_t k = 0; k < meshes->arr.size(); ++k)
+			{
+				const std::string& nm = meshes->arr[k].s;
+
+				for (size_t m = 0; m < m_CrePartNames[look.family].size(); ++m)
+				{
+					if (m_CrePartNames[look.family][m] == nm)
+					{
+						look.parts.push_back(m_CrePartIds[look.family][m]);
+						break;
+					}
+				}
+			}
+		}
+
+		if (look.parts.empty())
+			continue;
+
+		// 색을 못 읽으면 머티리얼 색이 그대로 쓰이도록 1 로 둔다.
+		for (int k = 0; k < 9; ++k)
+			look.slotColors[k] = 1.0f;
+
+		const JsonValue* color = sp.Find("color");
+
+		for (int sl = 0; sl < 3 && color != 0; ++sl)
+		{
+			const JsonValue* rgb = color->Arr(SLOT_KEY[sl]);
+
+			if (rgb == 0)
+				continue;
+
+			// sRGB 로 적혀 있다. 프래그먼트가 pow(1/2.2) 로 되올리므로 내려 둔다.
+			for (int c = 0; c < 3 && c < (int)rgb->arr.size(); ++c)
+				look.slotColors[sl * 3 + c] = powf((float)rgb->arr[c].n, 2.2f);
+		}
+
+		m_CreLooks.push_back(look);
+	}
+
+	printf("[MESH] 짐승 과 %d 개, 종 %d 개\n", loaded, (int)m_CreLooks.size());
+}
+
+const GltfModel& MeshLibrary::CreatureModel(int family) const
+{
+	static GltfModel empty;
+
+	if (family < 0 || family >= CRE_FAMILY_COUNT)
+		return empty;
+
+	return m_CreModel[family];
+}
+
+const CreatureLook& MeshLibrary::Creature(int i) const
+{
+	static CreatureLook empty;
+
+	if (i < 0 || i >= (int)m_CreLooks.size())
+		return empty;
+
+	return m_CreLooks[i];
+}
+
+int MeshLibrary::FindCreature(const char* id) const
+{
+	if (id == 0)
+		return -1;
+
+	for (size_t i = 0; i < m_CreLooks.size(); ++i)
+		if (m_CreLooks[i].id == id)
+			return (int)i;
+
+	return -1;
+}
+
+int MeshLibrary::CreatureClip(int family, const char* name) const
+{
+	if (family < 0 || family >= CRE_FAMILY_COUNT)
+		return -1;
+
+	return m_CreModel[family].FindAnimation(name);
+}
+
+float MeshLibrary::CreatureClipDuration(int family, int clip) const
+{
+	if (family < 0 || family >= CRE_FAMILY_COUNT)
+		return 0.0f;
+
+	if (clip < 0 || clip >= (int)m_CreModel[family].Animations().size())
+		return 0.0f;
+
+	return m_CreModel[family].Animations()[clip].duration;
 }
 
 int MeshLibrary::FindLook(const char* id) const
