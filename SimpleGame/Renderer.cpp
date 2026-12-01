@@ -35,7 +35,8 @@ Renderer::~Renderer()
 	if (m_WaterProg)  glDeleteProgram(m_WaterProg);
 	if (m_FlameProg)  glDeleteProgram(m_FlameProg);
 	if (m_BrightProg) glDeleteProgram(m_BrightProg);
-	if (m_BlurProg)   glDeleteProgram(m_BlurProg);
+	if (m_DownProg)   glDeleteProgram(m_DownProg);
+	if (m_UpProg)     glDeleteProgram(m_UpProg);
 	if (m_CompProg)   glDeleteProgram(m_CompProg);
 
 	m_FontSmall.Destroy();
@@ -55,7 +56,8 @@ void Renderer::Initialize(int windowSizeX, int windowSizeY)
 	m_WaterProg  = CompileShaders("Water.vs",    "Water.fs");
 	m_FlameProg  = CompileShaders("Flame.vs",    "Flame.fs");
 	m_BrightProg = CompileShaders("Post.vs",     "Bright.fs");
-	m_BlurProg   = CompileShaders("Post.vs",     "Blur.fs");
+	m_DownProg   = CompileShaders("Post.vs",     "Down.fs");
+	m_UpProg     = CompileShaders("Post.vs",     "Up.fs");
 	m_CompProg   = CompileShaders("Post.vs",     "Composite.fs");
 
 	CreateVertexBufferObjects();
@@ -63,7 +65,7 @@ void Renderer::Initialize(int windowSizeX, int windowSizeY)
 	// uniform / attribute 위치는 여기서 한 번만 조회한다.
 	// 드로우 콜마다 조회하면 오브젝트가 늘어날수록 비용이 쌓인다.
 	if (m_SpriteProg && m_TexProg && m_WaterProg && m_FlameProg &&
-	    m_BrightProg && m_BlurProg && m_CompProg &&
+	    m_BrightProg && m_DownProg && m_UpProg && m_CompProg &&
 	    m_VBOQuad && m_VBODiamond && m_VBOEllipse)
 	{
 		m_SpriteAttribPos = glGetAttribLocation(m_SpriteProg, "a_Position");
@@ -134,20 +136,28 @@ void Renderer::Initialize(int windowSizeX, int windowSizeY)
 		m_FlameUniSeed   = glGetUniformLocation(m_FlameProg, "u_Seed");
 		m_FlameUniInten  = glGetUniformLocation(m_FlameProg, "u_Intensity");
 
-		m_BrightAttribPos = glGetAttribLocation(m_BrightProg, "a_Position");
+		m_BrightAttribPos = glGetAttribLocation (m_BrightProg, "a_Position");
 		m_BrightUniScene  = glGetUniformLocation(m_BrightProg, "u_Scene");
+		m_BrightUniTexel  = glGetUniformLocation(m_BrightProg, "u_Texel");
 		m_BrightUniThr    = glGetUniformLocation(m_BrightProg, "u_Threshold");
+		m_BrightUniKnee   = glGetUniformLocation(m_BrightProg, "u_Knee");
 
-		m_BlurAttribPos = glGetAttribLocation(m_BlurProg, "a_Position");
-		m_BlurUniTex    = glGetUniformLocation(m_BlurProg, "u_Tex");
-		m_BlurUniDir    = glGetUniformLocation(m_BlurProg, "u_Direction");
+		m_DownAttribPos = glGetAttribLocation (m_DownProg, "a_Position");
+		m_DownUniTex    = glGetUniformLocation(m_DownProg, "u_Tex");
+		m_DownUniTexel  = glGetUniformLocation(m_DownProg, "u_Texel");
 
-		m_CompAttribPos = glGetAttribLocation(m_CompProg, "a_Position");
-		m_CompUniScene  = glGetUniformLocation(m_CompProg, "u_Scene");
-		m_CompUniBloom  = glGetUniformLocation(m_CompProg, "u_Bloom");
-		m_CompUniRes    = glGetUniformLocation(m_CompProg, "u_Resolution");
-		m_CompUniDread  = glGetUniformLocation(m_CompProg, "u_Dread");
-		m_CompUniTime   = glGetUniformLocation(m_CompProg, "u_Time");
+		m_UpAttribPos = glGetAttribLocation (m_UpProg, "a_Position");
+		m_UpUniTex    = glGetUniformLocation(m_UpProg, "u_Tex");
+		m_UpUniTexel  = glGetUniformLocation(m_UpProg, "u_Texel");
+		m_UpUniRadius = glGetUniformLocation(m_UpProg, "u_Radius");
+
+		m_CompAttribPos   = glGetAttribLocation (m_CompProg, "a_Position");
+		m_CompUniScene    = glGetUniformLocation(m_CompProg, "u_Scene");
+		m_CompUniBloom    = glGetUniformLocation(m_CompProg, "u_Bloom");
+		m_CompUniStrength = glGetUniformLocation(m_CompProg, "u_BloomStrength");
+		m_CompUniRes      = glGetUniformLocation(m_CompProg, "u_Resolution");
+		m_CompUniDread    = glGetUniformLocation(m_CompProg, "u_Dread");
+		m_CompUniTime     = glGetUniformLocation(m_CompProg, "u_Time");
 
 		m_Initialized = true;
 	}
@@ -181,13 +191,16 @@ bool Renderer::IsInitialized() const
 //  렌더 타깃
 // ─────────────────────────────────────────────────────────────────────────
 
-static GLuint MakeColorTarget(int w, int h, GLuint* fboOut)
+// internalFormat 을 받는 이유: 블룸 단계만 부동소수점으로 잡는다.
+// 8비트에 넓은 글로우를 담으면 계조가 띠로 보이고, 단계를 더해 올릴 때
+// 1.0 에서 잘려 밝은 심지가 납작해진다.
+static GLuint MakeColorTarget(int w, int h, GLint internalFormat, GLenum type, GLuint* fboOut)
 {
 	GLuint tex = 0;
 
 	glGenTextures(1, &tex);
 	glBindTexture(GL_TEXTURE_2D, tex);
-	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, 0);
+	glTexImage2D(GL_TEXTURE_2D, 0, internalFormat, w, h, 0, GL_RGBA, type, 0);
 
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
@@ -224,10 +237,7 @@ bool Renderer::CreateTargets(int w, int h)
 	if (w < 1) w = 1;
 	if (h < 1) h = 1;
 
-	m_HalfW = w / 2; if (m_HalfW < 1) m_HalfW = 1;
-	m_HalfH = h / 2; if (m_HalfH < 1) m_HalfH = 1;
-
-	m_SceneTex = MakeColorTarget(w, h, &m_SceneFBO);
+	m_SceneTex = MakeColorTarget(w, h, GL_RGBA8, GL_UNSIGNED_BYTE, &m_SceneFBO);
 
 	if (m_SceneTex == 0)
 		return false;
@@ -242,14 +252,41 @@ bool Renderer::CreateTargets(int w, int h)
 	glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, m_SceneDepth);
 	glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
-	// 블룸은 절반 해상도로 충분하다. 핑퐁으로 가로·세로 블러를 나눠 건다.
-	for (int i = 0; i < 2; ++i)
+	// 블룸 단계. 절반에서 시작해 반씩 줄인다. 넓은 달무리는 큰 커널로 뭉개는
+	// 것보다 작은 그림을 흐려서 늘리는 쪽이 싸고 결이 곱다.
+	int levelW = w / 2;
+	int levelH = h / 2;
+
+	m_BloomCount = 0;
+
+	for (int i = 0; i < BLOOM_LEVELS; ++i)
 	{
-		m_BloomTex[i] = MakeColorTarget(m_HalfW, m_HalfH, &m_BloomFBO[i]);
+		// 4픽셀 아래로 내려가면 13탭이 자기 꼬리를 물어 의미가 없다.
+		if (levelW < 4 || levelH < 4)
+			break;
+
+		m_BloomTex[i] = MakeColorTarget(levelW, levelH, GL_RGBA16F, GL_FLOAT, &m_BloomFBO[i]);
+
+		// 부동소수점 타깃이 안 서는 드라이버면 8비트로 내려간다.
+		// 띠가 보일 뿐 그림은 나온다 — 블룸 때문에 게임이 멈출 이유는 없다.
+		if (m_BloomTex[i] == 0)
+			m_BloomTex[i] = MakeColorTarget(levelW, levelH, GL_RGBA8, GL_UNSIGNED_BYTE, &m_BloomFBO[i]);
 
 		if (m_BloomTex[i] == 0)
-			return false;
+			break;
+
+		m_BloomW[i] = levelW;
+		m_BloomH[i] = levelH;
+
+		++m_BloomCount;
+
+		levelW /= 2;
+		levelH /= 2;
 	}
+
+	// 한 단계도 못 세웠으면 사후처리를 걸 자리가 없다.
+	if (m_BloomCount == 0)
+		return false;
 
 	return true;
 }
@@ -260,11 +297,16 @@ void Renderer::DestroyTargets()
 	if (m_SceneFBO) { glDeleteFramebuffers(1, &m_SceneFBO); m_SceneFBO = 0; }
 	if (m_SceneTex) { glDeleteTextures(1, &m_SceneTex);     m_SceneTex = 0; }
 
-	for (int i = 0; i < 2; ++i)
+	for (int i = 0; i < BLOOM_LEVELS; ++i)
 	{
 		if (m_BloomFBO[i]) { glDeleteFramebuffers(1, &m_BloomFBO[i]); m_BloomFBO[i] = 0; }
 		if (m_BloomTex[i]) { glDeleteTextures(1, &m_BloomTex[i]);     m_BloomTex[i] = 0; }
+
+		m_BloomW[i] = 0;
+		m_BloomH[i] = 0;
 	}
+
+	m_BloomCount = 0;
 }
 
 void Renderer::Resize(int windowSizeX, int windowSizeY)
@@ -499,6 +541,30 @@ void Renderer::DrawFullscreen(GLint attribLocation)
 	glDisableVertexAttribArray(attribLocation);
 }
 
+// ─────────────────────────────────────────────────────────────────────────
+//  블룸 손잡이 — 빛 번짐이 거슬리면 여기 다섯 줄만 만진다
+// ─────────────────────────────────────────────────────────────────────────
+
+// 이 루마 아래는 블룸에 들지 않는다. 마을을 재어 보니 벽·지붕이 0.25 언저리,
+// 창문 불빛이 0.8 쯤이다. 0.6 이면 빛만 걸리고, 더 내리면 벽이 따라 들어온다.
+static const float BLOOM_THRESHOLD = 0.60f;
+
+// 임계값을 넘어가는 구간의 폭. 0 이면 칼같이 끊어 경계에서 블룸이 펄럭인다.
+static const float BLOOM_KNEE = 0.25f;
+
+// 합성 때 얹는 양.
+//
+// 단계로 퍼뜨리면 **작은 광원일수록 봉우리가 낮아진다** — 넓게 번지는 대신
+// 한 점의 밝기를 잃기 때문이다. 좁은 블러 한 장보다 세게 줘야 같은 세기로
+// 보인다. 0.34 로 잡았다가 창문(6px)에서 글로우가 아예 안 보여 올린 값이다.
+static const float BLOOM_STRENGTH = 0.85f;
+
+// 업샘플 텐트 반경(텍셀 배수). 1.0 이 표준 3x3 텐트다. 키우면 넓고 묽게.
+static const float BLOOM_RADIUS = 1.00f;
+
+// 심연에서는 번짐을 좀 더 세게. 예전엔 합성 셰이더가 하던 일이다.
+static const float BLOOM_DREAD_GAIN = 0.45f;
+
 void Renderer::PostProcess(float dread, float time)
 {
 	if (!m_Initialized || !m_TargetsOK)
@@ -508,37 +574,59 @@ void Renderer::PostProcess(float dread, float time)
 
 	// 사후처리는 덮어쓰기다. 블렌딩이 켜져 있으면 결과가 섞인다.
 	glDisable(GL_BLEND);
+	glActiveTexture(GL_TEXTURE0);
 
-	// ── 1) 밝은 부분만 뽑아낸다 ──
+	// ── 1) 밝은 부분만 뽑으면서 절반으로 줄인다 ──
 	glBindFramebuffer(GL_FRAMEBUFFER, m_BloomFBO[0]);
-	glViewport(0, 0, m_HalfW, m_HalfH);
+	glViewport(0, 0, m_BloomW[0], m_BloomH[0]);
 
 	glUseProgram(m_BrightProg);
-	glActiveTexture(GL_TEXTURE0);
 	glBindTexture(GL_TEXTURE_2D, m_SceneTex);
 	glUniform1i(m_BrightUniScene, 0);
-	glUniform1f(m_BrightUniThr, 0.58f);
+	glUniform2f(m_BrightUniTexel, 1.0f / m_WindowSizeX, 1.0f / m_WindowSizeY);
+	glUniform1f(m_BrightUniThr, BLOOM_THRESHOLD);
+	glUniform1f(m_BrightUniKnee, BLOOM_KNEE);
 
 	DrawFullscreen(m_BrightAttribPos);
 
-	// ── 2) 가로 블러 ──
-	glBindFramebuffer(GL_FRAMEBUFFER, m_BloomFBO[1]);
+	// ── 2) 내리막 : 단계마다 반씩 줄인다 ──
+	glUseProgram(m_DownProg);
+	glUniform1i(m_DownUniTex, 0);
 
-	glUseProgram(m_BlurProg);
-	glActiveTexture(GL_TEXTURE0);
-	glBindTexture(GL_TEXTURE_2D, m_BloomTex[0]);
-	glUniform1i(m_BlurUniTex, 0);
-	glUniform2f(m_BlurUniDir, 1.0f / (float)m_HalfW, 0.0f);
+	for (int i = 1; i < m_BloomCount; ++i)
+	{
+		glBindFramebuffer(GL_FRAMEBUFFER, m_BloomFBO[i]);
+		glViewport(0, 0, m_BloomW[i], m_BloomH[i]);
 
-	DrawFullscreen(m_BlurAttribPos);
+		glBindTexture(GL_TEXTURE_2D, m_BloomTex[i - 1]);
+		glUniform2f(m_DownUniTexel, 1.0f / (float)m_BloomW[i - 1], 1.0f / (float)m_BloomH[i - 1]);
 
-	// ── 3) 세로 블러 ──
-	glBindFramebuffer(GL_FRAMEBUFFER, m_BloomFBO[0]);
+		DrawFullscreen(m_DownAttribPos);
+	}
 
-	glBindTexture(GL_TEXTURE_2D, m_BloomTex[1]);
-	glUniform2f(m_BlurUniDir, 0.0f, 1.0f / (float)m_HalfH);
+	// ── 3) 오르막 : 흐린 단계를 더하며 되올린다 ──
+	//
+	// 가산으로 쌓는 이유: 좁은 심지와 넓은 달무리가 한 장에 겹쳐야 빛처럼
+	// 보인다. 한 단계만 쓰면 굵기가 하나뿐이라 테두리로 읽힌다.
+	glEnable(GL_BLEND);
+	glBlendFunc(GL_ONE, GL_ONE);
 
-	DrawFullscreen(m_BlurAttribPos);
+	glUseProgram(m_UpProg);
+	glUniform1i(m_UpUniTex, 0);
+	glUniform1f(m_UpUniRadius, BLOOM_RADIUS);
+
+	for (int i = m_BloomCount - 1; i > 0; --i)
+	{
+		glBindFramebuffer(GL_FRAMEBUFFER, m_BloomFBO[i - 1]);
+		glViewport(0, 0, m_BloomW[i - 1], m_BloomH[i - 1]);
+
+		glBindTexture(GL_TEXTURE_2D, m_BloomTex[i]);
+		glUniform2f(m_UpUniTexel, 1.0f / (float)m_BloomW[i], 1.0f / (float)m_BloomH[i]);
+
+		DrawFullscreen(m_UpAttribPos);
+	}
+
+	glDisable(GL_BLEND);
 
 	// ── 4) 합성 → 백버퍼 ──
 	glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -554,14 +642,23 @@ void Renderer::PostProcess(float dread, float time)
 	glBindTexture(GL_TEXTURE_2D, m_BloomTex[0]);
 	glUniform1i(m_CompUniBloom, 1);
 
+	glUniform1f(m_CompUniStrength, BLOOM_STRENGTH * (1.0f + BLOOM_DREAD_GAIN * dread));
 	glUniform2f(m_CompUniRes, m_WindowSizeX, m_WindowSizeY);
 	glUniform1f(m_CompUniDread, dread);
 	glUniform1f(m_CompUniTime, time);
 
 	DrawFullscreen(m_CompAttribPos);
 
+	// 텍스처를 걸어 둔 채 다음 프레임에 그 FBO 로 그리면 드라이버가 피드백
+	// 루프로 잡는다. 블룸(1번)과 씬(0번) 둘 다 쓰고 나면 내려놓는다.
+	glBindTexture(GL_TEXTURE_2D, 0);
 	glActiveTexture(GL_TEXTURE0);
+	glBindTexture(GL_TEXTURE_2D, 0);
+
+	// UI 는 이 뒤에 그려진다. 오르막에서 가산으로 바꿔 둔 블렌딩을 되돌리지
+	// 않으면 글자와 패널이 희게 들뜬다.
 	glEnable(GL_BLEND);
+	glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 }
 
 

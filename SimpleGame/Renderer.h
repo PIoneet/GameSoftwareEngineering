@@ -260,31 +260,51 @@ private:
 	GLint  m_FlameUniInten  = -1;
 
 	// ── 사후처리 ──
+	//
+	// 블룸은 밉 체인이다. 절반 해상도에서 밝은 곳만 뽑고(Bright), 단계마다
+	// 반씩 줄였다가(Down), 흐린 단계를 더하며 되올린다(Up).
+	// 좁은 블러 한 번으로는 윤곽에 붙는 띠밖에 안 나와서 "빛이 번진다" 가
+	// 아니라 "테가 생겼다" 로 보인다 — 그걸 고치려고 단계를 쌓는다.
 	GLuint m_BrightProg      = 0;
 	GLint  m_BrightAttribPos = -1;
 	GLint  m_BrightUniScene  = -1;
+	GLint  m_BrightUniTexel  = -1;
 	GLint  m_BrightUniThr    = -1;
+	GLint  m_BrightUniKnee   = -1;
 
-	GLuint m_BlurProg      = 0;
-	GLint  m_BlurAttribPos = -1;
-	GLint  m_BlurUniTex    = -1;
-	GLint  m_BlurUniDir    = -1;
+	GLuint m_DownProg      = 0;
+	GLint  m_DownAttribPos = -1;
+	GLint  m_DownUniTex    = -1;
+	GLint  m_DownUniTexel  = -1;
 
-	GLuint m_CompProg      = 0;
-	GLint  m_CompAttribPos = -1;
-	GLint  m_CompUniScene  = -1;
-	GLint  m_CompUniBloom  = -1;
-	GLint  m_CompUniRes    = -1;
-	GLint  m_CompUniDread  = -1;
-	GLint  m_CompUniTime   = -1;
+	GLuint m_UpProg      = 0;
+	GLint  m_UpAttribPos = -1;
+	GLint  m_UpUniTex    = -1;
+	GLint  m_UpUniTexel  = -1;
+	GLint  m_UpUniRadius = -1;
+
+	GLuint m_CompProg        = 0;
+	GLint  m_CompAttribPos   = -1;
+	GLint  m_CompUniScene    = -1;
+	GLint  m_CompUniBloom    = -1;
+	GLint  m_CompUniStrength = -1;
+	GLint  m_CompUniRes      = -1;
+	GLint  m_CompUniDread    = -1;
+	GLint  m_CompUniTime     = -1;
 
 	// ── 렌더 타깃 ──
-	GLuint m_SceneFBO   = 0;
-	GLuint m_SceneTex   = 0;
-	GLuint m_BloomFBO[2] = { 0, 0 };
-	GLuint m_BloomTex[2] = { 0, 0 };
-	int    m_HalfW = 0;
-	int    m_HalfH = 0;
+	GLuint m_SceneFBO = 0;
+	GLuint m_SceneTex = 0;
+
+	// 블룸 단계. [0] 이 절반 해상도이고 뒤로 갈수록 반씩 작아진다.
+	// 창이 작으면 끝 단계가 서지 않으니 실제로 선 개수를 따로 센다.
+	static const int BLOOM_LEVELS = 5;
+
+	GLuint m_BloomFBO[BLOOM_LEVELS] = { 0, 0, 0, 0, 0 };
+	GLuint m_BloomTex[BLOOM_LEVELS] = { 0, 0, 0, 0, 0 };
+	int    m_BloomW[BLOOM_LEVELS]   = { 0, 0, 0, 0, 0 };
+	int    m_BloomH[BLOOM_LEVELS]   = { 0, 0, 0, 0, 0 };
+	int    m_BloomCount = 0;
 
 	Font m_FontSmall;
 	Font m_FontBody;

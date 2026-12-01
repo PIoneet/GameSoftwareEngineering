@@ -294,16 +294,20 @@
     </ClCompile>
   </ItemGroup>
   <ItemGroup>
-    <None Include="Shaders\Blur.fs" />
+    <None Include="Shaders\Down.fs" />
     <None Include="Shaders\Bright.fs" />
     <None Include="Shaders\Composite.fs" />
     <None Include="Shaders\Flame.fs" />
+    <None Include="Shaders\Mesh.fs" />
+    <None Include="Shaders\Mesh.vs" />
+    <None Include="Shaders\MeshSkin.vs" />
     <None Include="Shaders\Flame.vs" />
     <None Include="Shaders\Post.vs" />
     <None Include="Shaders\Sprite.fs" />
     <None Include="Shaders\Sprite.vs" />
     <None Include="Shaders\Textured.fs" />
     <None Include="Shaders\Textured.vs" />
+    <None Include="Shaders\Up.fs" />
     <None Include="Shaders\Water.fs" />
     <None Include="Shaders\Water.vs" />
   </ItemGroup>

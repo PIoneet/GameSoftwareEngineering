@@ -5,6 +5,7 @@ layout(location=0) out vec4 FragColor;
 
 uniform sampler2D u_Scene;
 uniform sampler2D u_Bloom;
+uniform float     u_BloomStrength;   // 얹을 양. 빛 번짐 세기의 주 손잡이 — Renderer.cpp 가 넘긴다
 uniform vec2      u_Resolution;
 uniform float     u_Dread;    // 0 = 마을, 1 = 심연
 uniform float     u_Time;
@@ -19,7 +20,7 @@ void main()
 	vec3 scene = texture(u_Scene, v_UV).rgb;
 	vec3 bloom = texture(u_Bloom, v_UV).rgb;
 
-	vec3 col = scene + bloom * (0.90 + 0.40 * u_Dread);
+	vec3 col = scene + bloom * u_BloomStrength;
 
 	// ── 색보정 : 그림자는 푸르게, 빛은 따뜻하게 ──
 	float lum        = dot(col, vec3(0.299, 0.587, 0.114));

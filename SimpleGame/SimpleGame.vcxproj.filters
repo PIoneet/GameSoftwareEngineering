@@ -169,7 +169,19 @@
     <None Include="Shaders\Bright.fs">
       <Filter>소스 파일\Shaders</Filter>
     </None>
-    <None Include="Shaders\Blur.fs">
+    <None Include="Shaders\Down.fs">
+      <Filter>소스 파일\Shaders</Filter>
+    </None>
+    <None Include="Shaders\Up.fs">
+      <Filter>소스 파일\Shaders</Filter>
+    </None>
+    <None Include="Shaders\Mesh.fs">
+      <Filter>소스 파일\Shaders</Filter>
+    </None>
+    <None Include="Shaders\Mesh.vs">
+      <Filter>소스 파일\Shaders</Filter>
+    </None>
+    <None Include="Shaders\MeshSkin.vs">
       <Filter>소스 파일\Shaders</Filter>
     </None>
     <None Include="Shaders\Composite.fs">
