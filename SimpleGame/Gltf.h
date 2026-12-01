@@ -64,6 +64,45 @@ struct GltfNode
 	std::vector<int> children;
 };
 
+// 스킨 — 메시를 어느 본들이 끌고 다니는가.
+struct GltfSkin
+{
+	// 노드 번호. 정점의 JOINTS_0 는 이 배열의 **인덱스**를 가리킨다.
+	std::vector<int> joints;
+
+	// 본마다 4x4 하나. 바인드 포즈를 되돌리는 행렬이다.
+	std::vector<float> inverseBind;
+};
+
+enum GltfPath
+{
+	GLTF_TRANSLATION,
+	GLTF_ROTATION,
+	GLTF_SCALE
+};
+
+// 한 본의 한 성분이 시간에 따라 어떻게 변하는가.
+struct GltfChannel
+{
+	int node = -1;
+	int path = GLTF_TRANSLATION;
+
+	std::vector<float> times;    // 키 하나당 1
+	std::vector<float> values;   // 키 하나당 3 (T, S) 또는 4 (R)
+
+	// base 클립만 STEP 으로 나간다. 값이 전 구간 같은 상수 곡선이라
+	// LINEAR 로 읽어도 결과가 같다 (FORMAT.md 1절).
+	bool step = false;
+};
+
+struct GltfAnimation
+{
+	std::string name;
+	float       duration = 0.0f;
+
+	std::vector<GltfChannel> channels;
+};
+
 class GltfModel
 {
 public:
@@ -80,6 +119,14 @@ public:
 	const std::vector<GltfMesh>&     Meshes()    const { return m_Meshes; }
 	const std::vector<GltfMaterial>& Materials() const { return m_Materials; }
 	const std::vector<GltfNode>&     Nodes()     const { return m_Nodes; }
+	const std::vector<GltfSkin>&     Skins()     const { return m_Skins; }
+	const std::vector<GltfAnimation>& Animations() const { return m_Animations; }
+
+	// 이름으로 클립을 찾는다 (walk, run, idle, attack_01 ...). 없으면 -1.
+	int FindAnimation(const char* name) const;
+
+	// 이름으로 노드를 찾는다. 소켓 본(sk_hand_R 등)을 집는 데 쓴다. 없으면 -1.
+	int FindNode(const char* name) const;
 
 	// 마지막 실패 이유. 로그에 찍을 때 쓴다.
 	const char* Error() const { return m_Error.c_str(); }
@@ -89,7 +136,9 @@ private:
 
 	std::string m_Error;
 
-	std::vector<GltfMesh>     m_Meshes;
-	std::vector<GltfMaterial> m_Materials;
-	std::vector<GltfNode>     m_Nodes;
+	std::vector<GltfMesh>      m_Meshes;
+	std::vector<GltfMaterial>  m_Materials;
+	std::vector<GltfNode>      m_Nodes;
+	std::vector<GltfSkin>      m_Skins;
+	std::vector<GltfAnimation> m_Animations;
 };

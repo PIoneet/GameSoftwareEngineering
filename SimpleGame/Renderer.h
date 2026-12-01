@@ -56,6 +56,23 @@ public:
 	              float wx, float wy, float h, float yaw, float scale,
 	              float tintR, float tintG, float tintB, float lit);
 
+	// 스킨이 걸린 메시를 올린다. 정점에 본 번호와 가중치가 함께 실린다.
+	int  UploadSkinnedMesh(const GltfMesh& mesh, const std::vector<GltfMaterial>& materials);
+
+	// 본 행렬 팔레트를 받아 스킨 메시를 그린다.
+	//
+	// slotColors 는 피부 · 머리 · 옷의 색이다 (각 3 floats, 선형). 머티리얼 이름이
+	// slot.skin / slot.hair / slot.cloth_main 인 프리미티브만 이 색으로 갈아끼운다 —
+	// 같은 메시로 열다섯 사람을 달라 보이게 하는 장치다.
+	// **파츠를 한 번에 넘긴다.** 본 팔레트(29 x 16 = 464 floats)는 한 사람분이
+	// 하나뿐인데 파츠마다 올리면 열 배로 샌다 — 실제로 그렇게 했다가 fps 가
+	// 171 에서 77 로 주저앉았다.
+	void DrawSkinned(const int* meshIds, int meshCount,
+	                 float originX, float originY,
+	                 float wx, float wy, float h, float yaw, float scale,
+	                 const float* jointMatrices, int jointCount,
+	                 const float* slotColors, float lit);
+
 	// 메시 패스를 열고 닫는다. 그 사이에만 깊이 기록이 켜진다.
 	void BeginMeshPass();
 	void EndMeshPass();
@@ -163,7 +180,34 @@ private:
 	GLint  m_MeshUniTint     = -1;
 	GLint  m_MeshUniLit      = -1;
 
+	// ── 스킨 메시 ──
+	GLuint m_SkinProg        = 0;
+	GLint  m_SkinAttribPos   = -1;
+	GLint  m_SkinAttribNrm   = -1;
+	GLint  m_SkinAttribJnt   = -1;
+	GLint  m_SkinAttribWgt   = -1;
+	GLint  m_SkinUniOrigin   = -1;
+	GLint  m_SkinUniWorld    = -1;
+	GLint  m_SkinUniYaw      = -1;
+	GLint  m_SkinUniScale    = -1;
+	GLint  m_SkinUniRes      = -1;
+	GLint  m_SkinUniTile     = -1;
+	GLint  m_SkinUniBase     = -1;
+	GLint  m_SkinUniEmissive = -1;
+	GLint  m_SkinUniTint     = -1;
+	GLint  m_SkinUniLit      = -1;
+	GLint  m_SkinUniJoints   = -1;
+
 	// 프리미티브 하나 = 버퍼 한 쌍 + 머티리얼 색.
+	// 머티리얼 이름이 가리키는 교체 가능한 색 슬롯.
+	enum MeshColorSlot
+	{
+		SLOT_NONE,
+		SLOT_SKIN,
+		SLOT_HAIR,
+		SLOT_CLOTH
+	};
+
 	struct MeshPrim
 	{
 		GLuint vbo = 0;
@@ -172,6 +216,9 @@ private:
 
 		float base[3]     = { 1.0f, 1.0f, 1.0f };
 		float emissive[3] = { 0.0f, 0.0f, 0.0f };
+
+		int   colorSlot = SLOT_NONE;
+		bool  skinned   = false;
 	};
 
 	struct GpuMesh
