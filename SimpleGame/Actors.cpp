@@ -20,6 +20,21 @@ namespace
 	const float ATTACK_REACH    = 2.0f;
 	const float MAGNET_RANGE    = 3.2f;
 
+	// 산적이 야영지에서 마을 쪽으로 내려오는 비율. 0 이면 야영지, 1 이면 마을 중심.
+	//
+	// **하한이 0.35 였을 때 세계가 스스로 조용해졌다.** 야영지에서 마을까지가
+	// 47 타일인데 0.35 로는 거점이 중심에서 30 타일에 서고, 배회 2.8 을 더해도
+	// 가장 가까워야 27.9 다. 마을 반경이 17 이고 산적 시야가 8 이라 주민이
+	// **0.5 타일 차로** 안 보였다. 사건이 없으면 공포가 오르지 않고(공포는
+	// 사람이 죽을 때만 오른다), 공포는 12 초마다 1 씩 깎인다 — 0 이 되면
+	// 습격이 더 얕아져 영원히 아무 일도 일어나지 않는다. 교착이었다.
+	//
+	// 0.62 면 거점이 중심에서 17.9, 최근접 15.1 로 **마을 안**이다. 주민이
+	// 보이고, 사건이 나고, 목격자가 마을 안에 있으니 소문이 고인다.
+	// 상한을 두는 이유는 1 을 넘기면 마을을 지나쳐 반대편에 서기 때문이다.
+	const float BANDIT_RAID_MIN = 0.62f;   // 공포 0 — 마을 외곽
+	const float BANDIT_RAID_MAX = 0.92f;   // 공포 60 이상 — 마을 한복판
+
 	float Clamp01(float v) { return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v); }
 
 	// 여기서 가장 가까운 마을. 산적은 그리로 내려가고 상인은 그걸 피해 다른 곳으로 간다.
@@ -1297,10 +1312,13 @@ void NpcActor::Update(float dt, const UpdateContext& ctx)
 
 				if (m_Raiding)
 				{
-					float boldness = 0.35f;
+					float boldness = BANDIT_RAID_MIN;
 
 					if (ctx.hidden != 0)
 						boldness += (float)ctx.hidden->FearMax() * 0.005f;
+
+					if (boldness > BANDIT_RAID_MAX)
+						boldness = BANDIT_RAID_MAX;
 
 					// 야영지에서 가장 가까운 마을 쪽으로 내려간다.
 					const VillageDef& v = VILLAGES[NearestVillage(m_CampX, m_CampY)];
