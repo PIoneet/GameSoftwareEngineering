@@ -1635,6 +1635,52 @@ void BeastActor::SetHome(float hx, float hy)
 	y = m_HomeY = m_TargetY = hy;
 }
 
+// 늑대는 사슴을 쫓고 사슴은 늑대를 피한다.
+//
+// 예전에는 짐승의 모든 판단이 플레이어 거리에서 나왔다 — 늑대가 사슴 옆을
+// 지나쳐도 아무 일이 없었다. 들판이 플레이어를 볼 때만 살아 있었다.
+//
+// 물지는 않는다. 짐승에게는 체력도 피해 판정도 없고, 사슴(2.6)이 늑대(2.2)
+// 보다 빠르니 쫓아도 잡히지 않는다 — 들판을 가로지르는 추격으로 끝난다.
+void BeastActor::ScanBeasts(const UpdateContext& ctx)
+{
+	m_OtherSeen = false;
+
+	if (ctx.scene == 0 || m_BeastKind == BEAST_CROW)
+		return;
+
+	int   want  = (m_BeastKind == BEAST_WOLF) ? BEAST_DEER : BEAST_WOLF;
+	float range = (m_BeastKind == BEAST_WOLF) ? 16.0f : 12.0f;
+
+	std::vector<Actor*> around;
+	ctx.scene->QueryNear(WorldX(), WorldY(), range, ACTOR_BEAST, around);
+
+	float best = range * range;
+
+	for (size_t i = 0; i < around.size(); ++i)
+	{
+		if (around[i] == this)
+			continue;
+
+		BeastActor* b = (BeastActor*)around[i];
+
+		if (b->m_BeastKind != want)
+			continue;
+
+		float dx = b->WorldX() - WorldX();
+		float dy = b->WorldY() - WorldY();
+		float d2 = dx * dx + dy * dy;
+
+		if (d2 >= best)
+			continue;
+
+		best        = d2;
+		m_OtherX    = b->WorldX();
+		m_OtherY    = b->WorldY();
+		m_OtherSeen = true;
+	}
+}
+
 void BeastActor::Update(float dt, const UpdateContext& ctx)
 {
 	if (ctx.world == 0)
@@ -1652,9 +1698,39 @@ void BeastActor::Update(float dt, const UpdateContext& ctx)
 	float wantAlert = Clamp01((notice - toPlayer) / notice);
 	m_Alert += (wantAlert - m_Alert) * Clamp01(dt * 2.5f);
 
-	bool fleeing = false;
+	m_ScanTimer -= dt;
 
-	if (toPlayer < notice * 0.62f && m_BeastKind != BEAST_WOLF && toPlayer > 0.01f)
+	if (m_ScanTimer <= 0.0f)
+	{
+		m_ScanTimer = 0.4f;
+		ScanBeasts(ctx);
+	}
+
+	float toOther = 1e9f;
+	float dxo = 0.0f, dyo = 0.0f;
+
+	if (m_OtherSeen)
+	{
+		dxo     = m_OtherX - x;
+		dyo     = m_OtherY - y;
+		toOther = sqrtf(dxo * dxo + dyo * dyo);
+	}
+
+	bool fleeing = false;
+	bool hunting = false;
+
+	// 사슴은 늑대를 사람보다 먼저 걱정한다 — 사람은 멀리 있을 수도 있다.
+	if (m_BeastKind == BEAST_DEER && toOther < 9.0f && toOther > 0.01f)
+	{
+		m_TargetX = x - dxo / toOther * 9.0f;
+		m_TargetY = y - dyo / toOther * 9.0f;
+
+		fleeing = true;
+
+		// 늑대를 본 사슴은 사람을 볼 때처럼 긴장한다 — 걸음이 빨라진다.
+		m_Alert = 1.0f;
+	}
+	else if (toPlayer < notice * 0.62f && m_BeastKind != BEAST_WOLF && toPlayer > 0.01f)
 	{
 		// 사슴과 까마귀는 달아난다.
 		m_TargetX = x - dxp / toPlayer * 7.0f;
@@ -1667,6 +1743,16 @@ void BeastActor::Update(float dt, const UpdateContext& ctx)
 		// 늑대는 물러서되 등을 보이지 않는다 — 아주 가까울 때만 거리를 벌린다.
 		m_TargetX = x - dxp / toPlayer * 3.5f;
 		m_TargetY = y - dyp / toPlayer * 3.5f;
+	}
+	else if (m_BeastKind == BEAST_WOLF && m_OtherSeen && toOther > 1.2f)
+	{
+		// 늑대는 먹잇감 쪽으로 간다. 거점(m_Home)을 벗어나도 좋다 —
+		// 사냥은 배회가 아니다.
+		m_TargetX = m_OtherX;
+		m_TargetY = m_OtherY;
+
+		m_Alert = 1.0f;
+		hunting = true;
 	}
 	else
 	{
@@ -1693,7 +1779,10 @@ void BeastActor::Update(float dt, const UpdateContext& ctx)
 
 	if (d > 0.15f)
 	{
-		float speed = m_Speed * (fleeing ? 2.0f : (0.55f + m_Alert * 0.5f));
+		// 쫓는 쪽도 질주한다. 배회 속도(2.31)로는 사슴(5.2)을 두 걸음에
+		// 놓쳐 추격이 보이지도 않는다. 4.4 면 따라붙지는 못해도 — 사슴이
+		// 더 빠른 쪽이 맞다 — 들판을 가로지르는 추격으로 읽힌다.
+		float speed = m_Speed * ((fleeing || hunting) ? 2.0f : (0.55f + m_Alert * 0.5f));
 		float step  = speed * dt;
 
 		moving = MoveWithCollision(*ctx.world, dx / d * step, dy / d * step, BODY_R * 0.7f);
@@ -1826,6 +1915,77 @@ void MonsterActor::DropLoot(const UpdateContext& ctx)
 	}
 }
 
+void MonsterActor::ForgetActor(const Actor* gone)
+{
+	if (m_Target == gone)
+		m_Target = 0;
+}
+
+// 사거리 안에서 가장 가까운 사람을 고른다.
+//
+// 예전에는 플레이어만 봤다. FactionHostile 은 몬스터를 전원과 적대로 두고
+// NpcActor::Retarget 도 몬스터를 위협으로 잡는데, 몬스터 쪽이 플레이어만
+// 보니 **주민이 때려도 반격하지 않았다.** 한쪽만 적대인 셈이었다.
+void MonsterActor::Retarget(const UpdateContext& ctx)
+{
+	m_Target = 0;
+
+	if (ctx.scene == 0)
+		return;
+
+	std::vector<Actor*> around;
+	ctx.scene->QueryNear(WorldX(), WorldY(), m_AggroRange, ACTOR_GENERIC, around);
+
+	float best = m_AggroRange * m_AggroRange;
+
+	for (size_t i = 0; i < around.size(); ++i)
+	{
+		Actor* a = around[i];
+		int    k = a->Kind();
+
+		// 꿈의 부산물에게는 사람이면 누구든 먹잇감이다. 짐승은 건드리지 않는다 —
+		// 짐승에게는 체력도 피해 판정도 없다.
+		if (k != ACTOR_PLAYER && k != ACTOR_NPC)
+			continue;
+
+		if (k == ACTOR_NPC && ((NpcActor*)a)->IsDying())
+			continue;
+
+		float dx = a->WorldX() - WorldX();
+		float dy = a->WorldY() - WorldY();
+		float d2 = dx * dx + dy * dy;
+
+		if (d2 >= best)
+			continue;
+
+		best     = d2;
+		m_Target = a;
+	}
+}
+
+// 이빨이 닿았다.
+//
+// 표적을 **지금 다시 읽는다.** 달려든 뒤 상대가 죽었으면 ForgetActor 가
+// 비워 두었으므로 그냥 빗나간다.
+void MonsterActor::Bite(const UpdateContext& ctx)
+{
+	if (m_Target == 0)
+		return;
+
+	if (m_Target->Kind() == ACTOR_PLAYER)
+	{
+		if (ctx.player != 0)
+			ctx.player->Hurt(m_Attack, ctx, MonsterLabel(m_MonsterKind));
+	}
+	else if (m_Target->Kind() == ACTOR_NPC)
+	{
+		NpcActor* victim = (NpcActor*)m_Target;
+
+		if (victim->TakeHit(m_Attack, x, y, ctx, MonsterLabel(m_MonsterKind), EV_KILL))
+			m_Target = 0;
+	}
+}
+
 void MonsterActor::Update(float dt, const UpdateContext& ctx)
 {
 	if (m_HurtFlash > 0.0f)
@@ -1836,10 +1996,10 @@ void MonsterActor::Update(float dt, const UpdateContext& ctx)
 		m_SwingAnim += dt / MONSTER_SWING_TIME;
 
 		// 이빨이 닿는 순간에 피해를 준다. 달려든 순간이 아니다.
-		if (SwingLanded(m_SwingAnim, m_HitPending) && ctx.player != 0)
+		if (SwingLanded(m_SwingAnim, m_HitPending))
 		{
 			m_HitPending = false;
-			ctx.player->Hurt(m_Attack, ctx, MonsterLabel(m_MonsterKind));
+			Bite(ctx);
 		}
 
 		if (m_SwingAnim > 1.0f)
@@ -1863,9 +2023,32 @@ void MonsterActor::Update(float dt, const UpdateContext& ctx)
 	if (m_AttackCd > 0.0f)
 		m_AttackCd -= dt;
 
-	float dx = ctx.playerX - x;
-	float dy = ctx.playerY - y;
-	float d  = sqrtf(dx * dx + dy * dy);
+	m_ThinkTimer -= dt;
+
+	if (m_ThinkTimer <= 0.0f)
+	{
+		Retarget(ctx);
+
+		m_ThinkTimer = 0.4f;
+	}
+
+	float dx = 0.0f, dy = 0.0f;
+	float d  = 1e9f;
+
+	if (m_Target != 0)
+	{
+		dx = m_Target->WorldX() - x;
+		dy = m_Target->WorldY() - y;
+		d  = sqrtf(dx * dx + dy * dy);
+
+		// 달아난 상대는 놓는다. 재탐색 주기보다 넉넉히 둬야 사거리 경계에서
+		// 붙었다 떨어졌다 하지 않는다.
+		if (d > m_AggroRange * 1.4f)
+		{
+			m_Target = 0;
+			d        = 1e9f;
+		}
+	}
 
 	bool  moving   = false;
 	float curSpeed = 0.0f;
@@ -1880,7 +2063,7 @@ void MonsterActor::Update(float dt, const UpdateContext& ctx)
 
 		moving = true;
 	}
-	else if (d < m_AggroRange)
+	else if (m_Target != 0)
 	{
 		if (d > 0.95f)
 		{
@@ -1895,7 +2078,7 @@ void MonsterActor::Update(float dt, const UpdateContext& ctx)
 				curSpeed = m_Speed;
 			}
 		}
-		else if (m_AttackCd <= 0.0f && ctx.player != 0)
+		else if (m_AttackCd <= 0.0f)
 		{
 			// 달려드는 동작만 시작한다. 피해는 이빨이 닿을 때 들어간다.
 			m_AttackCd   = 1.2f;

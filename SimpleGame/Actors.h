@@ -290,6 +290,9 @@ public:
 	void SetHome(float hx, float hy);
 
 private:
+	// 늑대는 사슴을 쫓고 사슴은 늑대를 피한다. 좌표만 베껴 둔다.
+	void ScanBeasts(const UpdateContext& ctx);
+
 	int   m_BeastKind;
 	float m_Speed;
 	float m_Alert = 0.0f;
@@ -297,6 +300,15 @@ private:
 	float m_HomeX   = 0.0f, m_HomeY   = 0.0f;
 	float m_TargetX = 0.0f, m_TargetY = 0.0f;
 	float m_WaitTimer = 0.0f;
+
+	// ── 짐승끼리 ──
+	//
+	// 상대의 **좌표만 베껴** 둔다. 포인터를 들면 ForgetActor 를 재정의해야
+	// 하고 매달린 포인터를 걱정해야 하는데, 쫓고 달아나는 데 필요한 것은
+	// 그 순간의 위치뿐이다. 0.4 초마다 다시 훑는다.
+	float m_OtherX = 0.0f, m_OtherY = 0.0f;
+	bool  m_OtherSeen  = false;   // 늑대에게는 먹잇감, 사슴에게는 위협
+	float m_ScanTimer  = 0.0f;
 };
 
 
@@ -313,6 +325,9 @@ public:
 	void Update(float dt, const UpdateContext& ctx);
 	void Render(const RenderContext& ctx) const;
 
+	// 액터를 가리키는 멤버가 생겼으므로 반드시 같이 재정의한다 (CLAUDE.md 4-5).
+	void ForgetActor(const Actor* gone);
+
 	// 피해를 입힌다. 이 일격으로 죽었으면 true.
 	bool TakeDamage(int amount, float fromX, float fromY, const UpdateContext& ctx);
 
@@ -325,6 +340,12 @@ public:
 private:
 	void DropLoot(const UpdateContext& ctx);
 
+	// 사거리 안에서 가장 가까운 사람을 고른다. 몬스터는 전원과 적대한다.
+	void Retarget(const UpdateContext& ctx);
+
+	// 이빨이 닿았다. 표적을 **지금 다시 읽는다.**
+	void Bite(const UpdateContext& ctx);
+
 	int m_MonsterKind;
 	int m_Hp;
 	int m_MaxHp;
@@ -333,6 +354,11 @@ private:
 
 	float m_Speed;
 	float m_AggroRange;
+	// 소유하지 않는다. 상대가 사라지면 Scene::Reap 이 ForgetActor 로 알려 준다.
+	Actor* m_Target = 0;
+
+	float m_ThinkTimer = 0.0f;    // 다음 표적 재탐색까지
+
 	float m_AttackCd   = 0.0f;
 	float m_SwingAnim  = -1.0f;   // 0~1 진행. 음수면 공격 중이 아님.
 	bool  m_HitPending = false;   // 이빨이 닿을 때 들어간다
