@@ -438,13 +438,18 @@ namespace
 	{ {AT_VILLAGER,7},{AT_FARMER,4},{AT_MERCHANT,4},{AT_SMITH,1},
 	  {AT_CLERIC,1},{AT_VIGILANTE,2},{AT_HERBWIFE,1} };
 
+	// 성소에 수도회 병사 둘을 세운다. 공개 신도 넷과 같은 자리에 있으므로
+	// 생성 직후부터 교전한다 — 성지에 박힌 감시 초소다 (§14-3).
 	static const VillageMix MIX_SHRINE[] =
-	{ {AT_VILLAGER,4},{AT_FARMER,2},{AT_MERCHANT,1},{AT_CLERIC,6},
-	  {AT_SAINT,2},{AT_CULTIST,4},{AT_HERBWIFE,1} };
+	{ {AT_VILLAGER,3},{AT_FARMER,1},{AT_MERCHANT,1},{AT_CLERIC,6},
+	  {AT_SAINT,2},{AT_CULTIST,4},{AT_HERBWIFE,1},{AT_SOLDIER,2} };
 
+	// 요새에 신도 둘. 여섯 명의 병사 사이이므로 **정체를 숨긴 채** 들어간다
+	// (SpawnVillage 가 요새의 신도를 covert 로 세운다). 숨기지 않으면 생성
+	// 즉시 둘러싸여 죽고, 그걸로 끝이다.
 	static const VillageMix MIX_FORT[] =
-	{ {AT_VILLAGER,4},{AT_FARMER,2},{AT_MERCHANT,2},{AT_SMITH,2},
-	  {AT_VIGILANTE,3},{AT_SOLDIER,6},{AT_CLERIC,1} };
+	{ {AT_VILLAGER,3},{AT_FARMER,1},{AT_MERCHANT,2},{AT_SMITH,2},
+	  {AT_VIGILANTE,3},{AT_SOLDIER,6},{AT_CLERIC,1},{AT_CULTIST,2} };
 
 	// 원형별 대사 세트. 생성된 NPC 는 원형에 맞는 말을 한다.
 	int DialogueForArchetype(int at)
@@ -584,6 +589,11 @@ void Game::SpawnVillage(int index, int& nameCursor)
 		n->SetupFrom(at, (unsigned int)(index * 7919 + made * 104729));
 
 		n->homeVillage = index;
+
+		// 요새에 들어간 신도는 정체를 숨긴다. 공개로 두면 병사 여섯에게
+		// 둘러싸여 생성 직후 죽고, 3자 구도가 한 번에 끝난다.
+		if (at == AT_CULTIST && v.style == VS_FORT)
+			n->covertCultist = true;   // 세력·동기는 이미 신도다. 얼굴만 가린다
 
 		// 외지 학자만 물들지 않았다 (R3).
 		n->isTuned = (at != AT_SCHOLAR);
@@ -758,6 +768,19 @@ void Game::SettleOneVillager(const int* aliveByVillage)
 	n->homeVillage = worst;
 	n->isTuned     = true;
 
+	// 여덟에 하나는 교단이 보낸 사람이다 (§2-6, 2막).
+	//
+	// 고정 배치만으로는 3자 구도가 한 번 붙고 끝난다 — 성소의 병사 둘이
+	// 죽으면 그 마을엔 다시 적대가 없다. 교단은 사람을 계속 보내므로,
+	// 병사가 남아 있는 곳에서는 불씨가 되살아난다.
+	//
+	// 수도회는 보충하지 않는다. 쫓는 쪽이 아니라 지키는 쪽이고, 요새의
+	// 여섯 명이 한동안 버틴다.
+	rng = rng * 1664525u + 1013904223u;
+
+	if (((rng >> 8) % 8u) == 0u)
+		n->JoinCovert();
+
 	m_Scene.Add(n);
 
 	m_RespawnRng = rng;
@@ -791,7 +814,7 @@ void Game::SpawnVillagers()
 
 		if (n->Archetype() == AT_VILLAGER && n->Trait().faith > 0.62f)
 		{
-			n->covertCultist = true;
+			n->JoinCovert();
 			++planted;
 		}
 	}

@@ -1056,6 +1056,15 @@ float NpcActor::AttackChance(const UpdateContext& ctx, bool targetAlone, int gua
 //
 // 매 프레임 돌리면 NPC 수 × 전체 액터 수만큼 훑게 된다. 개체마다 간격을 두고
 // 드문드문 본다 — 사람도 사방을 매 순간 살피지는 않는다.
+void NpcActor::JoinCovert()
+{
+	covertCultist = true;
+	revealed      = false;
+
+	m_Faction = ArchetypeInfo(AT_CULTIST).faction;
+	m_Motive  = ArchetypeInfo(AT_CULTIST).motive;
+}
+
 void NpcActor::Retarget(const UpdateContext& ctx)
 {
 	m_Threat = 0;
@@ -1066,12 +1075,16 @@ void NpcActor::Retarget(const UpdateContext& ctx)
 	std::vector<Actor*> around;
 	ctx.scene->QueryNear(WorldX(), WorldY(), m_Sight, ACTOR_GENERIC, around);
 
-	// 잠입 신도는 정체가 드러나기 전까지 주민으로 행세한다 (§2-6).
-	int myFaction = (covertCultist && !revealed) ? (int)FC_NONE : m_Faction;
+	// 자기 세력은 **숨기지 않는다.** 잠입 신도가 남들에게 주민으로 보이는 것과,
+	// 자기가 누구를 적으로 아는 것은 다른 문제다. 여기를 FC_NONE 으로 두었더니
+	// 숨은 신도가 수도회 병사도 적으로 보지 못해 영원히 아무것도 하지 않았다 —
+	// 정체를 드러낼 일이 없으니 revealed 도 영원히 거짓이었다.
+	//
+	// 변장은 **상대 쪽을 읽을 때** 적용된다 (아래 theirFaction, 그리고 플레이어의 LandHit).
+	int myFaction = m_Faction;
 
-	Actor* best   = 0;
-	float  bestD  = m_Sight * m_Sight;
-	int    guards = 0;
+	Actor* best  = 0;
+	float  bestD = m_Sight * m_Sight;
 
 	for (size_t i = 0; i < around.size(); ++i)
 	{
@@ -1103,9 +1116,6 @@ void NpcActor::Retarget(const UpdateContext& ctx)
 
 			theirFaction = (n->covertCultist && !n->revealed) ? (int)FC_NONE : n->m_Faction;
 
-			// 무장한 이웃은 억지력이다 (§14-7 deterrence).
-			if (n->m_Armed && !FactionHostile(myFaction, theirFaction))
-				++guards;
 		}
 		else
 		{
@@ -1132,7 +1142,9 @@ void NpcActor::Retarget(const UpdateContext& ctx)
 	m_Threat = best;
 
 	// 대상이 혼자인가 — 곁에 일행이 있으면 기회 점수가 절반이 된다.
+	// 그리고 그 곁에 **무장한 보호자**가 있는가.
 	int companions = 0;
+	int guards     = 0;
 
 	for (size_t i = 0; i < around.size(); ++i)
 	{
@@ -1144,15 +1156,39 @@ void NpcActor::Retarget(const UpdateContext& ctx)
 		float dx = a->WorldX() - best->WorldX();
 		float dy = a->WorldY() - best->WorldY();
 
-		if (dx * dx + dy * dy < 9.0f)
-			++companions;
+		if (dx * dx + dy * dy >= 9.0f)
+			continue;
+
+		++companions;
+
+		// 억지력은 **상대 편**의 무장한 이웃이다.
+		//
+		// 전에는 내 사거리 안에서 "나와 적대하지 않는" 무장 액터를 셌다 —
+		// 그러면 제 편이 많을수록 손을 멈췄다. 뒤집힌 부호였다. 성소에 신도
+		// 넷과 병사 둘을 세워 보고 알았다: 신도는 서로를 억지력으로 세어
+		// AttackChance 가 음수가 되고, 아무도 싸우지 않았다.
+		//
+		// 이제 마을 자경단이 주민을 지키고(산적이 멈칫한다), 병사가 병사를
+		// 지킨다 — §14-7 의 주석이 비로소 맞는 말이 된다.
+		NpcActor* n = (NpcActor*)a;
+
+		int theirs = (n->covertCultist && !n->revealed) ? (int)FC_NONE : n->m_Faction;
+
+		if (n->m_Armed && FactionHostile(myFaction, theirs))
+			++guards;
 	}
 
 	// 해칠 마음이 있으면 덤비고, 없으면 겁에 따라 달아나거나 지켜보기만 한다.
 	float chance = AttackChance(ctx, companions < 2, guards);
 
 	if (chance > 0.0f && Wobble01(m_Seed, ctx.time, 23) < chance)
+	{
+		// 손을 드는 순간 가면이 벗겨진다.
+		if (covertCultist)
+			revealed = true;
+
 		m_State = AG_HOSTILE;
+	}
 	else if (m_Motive <= 0.0f && m_Traits.fear > 0.45f)
 		m_State = AG_FLEE;
 	else
@@ -1193,6 +1229,9 @@ bool NpcActor::TakeHit(int amount, float fromX, float fromY, const UpdateContext
 	{
 		// 싸울 줄 모르고 겁까지 많으면 그대로 달아난다.
 		m_State      = (m_Motive <= 0.0f && m_Traits.fear > 0.35f) ? AG_FLEE : AG_HOSTILE;
+
+		if (covertCultist && m_State == AG_HOSTILE)
+			revealed = true;
 		m_StateTimer = 0.0f;
 
 		return false;
