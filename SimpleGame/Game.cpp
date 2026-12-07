@@ -632,14 +632,144 @@ void Game::SpawnBandits()
 	}
 }
 
+// 세계 유지 — 사냥·습격으로 빈 자리를 채운다.
+//
+// 0.5 초마다 센다. 모니터와 떼어 놓은 이유는 선언에 적어 두었다.
+void Game::MaintainWorld(float dt)
+{
+	m_MaintainTimer -= dt;
+
+	if (m_MaintainTimer > 0.0f)
+		return;
+
+	m_MaintainTimer = 0.5f;
+
+	// 한 번 훑어 두 가지를 센다. 산적은 homeVillage 가 -1 이라 주민에 들지 않는다.
+	//
+	// 상인은 떠날 때 homeVillage 를 목적지로 바꾸므로 집계가 조금 출렁인다 —
+	// 떠난 마을은 그만큼 비어 보인다. 자기 교정이 되는 흔들림이라 내버려 둔다:
+	// 이주민이 하나 들어와도 상인이 돌아오면 정원을 넘어 더 오지 않는다.
+	int monsters = 0;
+	int villagers[VILLAGE_COUNT];
+
+	for (int v = 0; v < VILLAGE_COUNT; ++v)
+		villagers[v] = 0;
+
+	const std::vector<Actor*>& all = m_Scene.All();
+
+	for (size_t i = 0; i < all.size(); ++i)
+	{
+		Actor* a = all[i];
+		int    k = a->Kind();
+
+		if (k == ACTOR_MONSTER)
+		{
+			if (!((MonsterActor*)a)->IsDying())
+				++monsters;
+		}
+		else if (k == ACTOR_NPC)
+		{
+			NpcActor* n = (NpcActor*)a;
+
+			if (n->IsDying())
+				continue;
+
+			if (n->homeVillage >= 0 && n->homeVillage < VILLAGE_COUNT)
+				++villagers[n->homeVillage];
+		}
+	}
+
+	MaintainMonsters(monsters);
+
+	// 주민은 몬스터보다 훨씬 드물게 온다 — 이주는 리젠이 아니다.
+	m_SettleTimer -= 0.5f;
+
+	if (m_SettleTimer <= 0.0f)
+	{
+		m_SettleTimer = 20.0f;
+		SettleOneVillager(villagers);
+	}
+}
+
+// 가장 많이 빈 마을에 이주민 한 명을 들인다.
+//
+// 죽은 사람을 되살리지 않는다. 허브 마을의 손으로 적은 스무 명은 서장
+// 퀘스트가 이름에 걸려 있어 되돌아오지 않고, 대신 낯선 사람이 들어온다.
+void Game::SettleOneVillager(const int* aliveByVillage)
+{
+	int worst = -1;
+	int gap   = 0;
+
+	for (int v = 0; v < VILLAGE_COUNT; ++v)
+	{
+		int want = VILLAGE_NPC - aliveByVillage[v];
+
+		if (want > gap)
+		{
+			gap   = want;
+			worst = v;
+		}
+	}
+
+	// 한둘 빈 것으로는 움직이지 않는다. 마을이 눈에 띄게 빈 뒤에 온다.
+	if (worst < 0 || gap < 3)
+		return;
+
+	const VillageDef& v = VILLAGES[worst];
+
+	m_RespawnRng = m_RespawnRng * 1664525u + 1013904223u;
+	unsigned int rng = m_RespawnRng;
+
+	// 구성은 마을의 원래 비율을 쓰지 않는다. 이주해 오는 사람은 평범하고,
+	// 무엇보다 **상인이 섞여야** 한다 — 상인은 마을 사이를 오가는 유일한
+	// 소문 운반자인데(§14-6) 산적과 몬스터에게 가장 먼저 죽는다. 보충이
+	// 없으면 소문망이 영구히 끊긴다.
+	static const int NEWCOMER[] =
+	{
+		AT_VILLAGER, AT_VILLAGER, AT_VILLAGER,
+		AT_MERCHANT, AT_MERCHANT, AT_MERCHANT,
+		AT_FARMER,   AT_FARMER,
+		AT_HERBWIFE,
+	};
+
+	const int NEWCOMER_COUNT = (int)(sizeof(NEWCOMER) / sizeof(NEWCOMER[0]));
+
+	int at = NEWCOMER[(rng >> 8) % (unsigned int)NEWCOMER_COUNT];
+
+	// 마을 바깥에서 걸어 들어온 것처럼 외곽에 세운다.
+	rng = rng * 1664525u + 1013904223u;
+	float ang = (float)((rng >> 8) % 6283u) * 0.001f;
+
+	float px = v.x + cosf(ang) * 14.0f;
+	float py = v.y + sinf(ang) * 14.0f;
+
+	FindFreeSpot(px, py, BODY_RADIUS);
+
+	const wchar_t* name = NAME_POOL[m_NameCursor % NAME_POOL_SIZE];
+	++m_NameCursor;
+
+	NpcActor* n = new NpcActor(name, DialogueForArchetype(at), -1,
+	                           (m_NameCursor * 5 + worst * 3) % 14, 1.0f);
+
+	n->SetHome(px, py);
+	n->SetSeed((float)(m_NameCursor * 31 + worst) * 1.7f);
+	n->SetupFrom(at, (unsigned int)(rng ^ 0x5EED1E55u));
+
+	n->homeVillage = worst;
+	n->isTuned     = true;
+
+	m_Scene.Add(n);
+
+	m_RespawnRng = rng;
+}
+
 void Game::SpawnVillagers()
 {
 	SpawnHubVillagers();
 
-	int nameCursor = 0;
-
+	// 이주민이 이 자리를 이어받는다 — 같은 이름이 두 번 나오지 않게.
 	for (int v = 1; v < VILLAGE_COUNT; ++v)
-		SpawnVillage(v, nameCursor);
+		SpawnVillage(v, m_NameCursor);
 
 	SpawnBandits();
 
@@ -1287,10 +1417,6 @@ void Game::PushMonitorSnapshot()
 		npcs += '}';
 	}
 
-	// 사냥당한 만큼 다시 채운다. 여기는 이미 액터를 전수 조회한 자리라
-	// 살아 있는 마릿수를 공짜로 알고 있다.
-	MaintainMonsters(nAliveMonster);
-
 	// 소문은 사람을 타고 퍼진다. 공포도가 오르는 것도 여기서다.
 	SpreadRumors();
 
@@ -1824,6 +1950,9 @@ void Game::Update(float dt)
 			if (m_Hidden.fear[v] > 0)
 				--m_Hidden.fear[v];
 	}
+
+	// 세계는 보는 사람과 무관하게 돈다. 모니터가 서지 않아도 보충은 돌아야 한다.
+	MaintainWorld(dt);
 
 	m_MonitorTimer -= dt;
 

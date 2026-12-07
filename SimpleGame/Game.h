@@ -67,6 +67,16 @@ private:
 	bool SpawnOneMonster(unsigned int& rng, float awayX, float awayY, float awayDist);
 	int  MonsterTarget() const;
 	void MaintainMonsters(int aliveNow);
+
+	// 세계 유지 — 사냥·습격으로 빈 자리를 채운다.
+	//
+	// 모니터와 떼어 놓았다. 예전에는 PushMonitorSnapshot 안에서 보충을 불렀는데,
+	// 그 함수는 Monitor::Running() 이 아니면 바로 돌아간다. 포트가 막혀 모니터가
+	// 서지 못하면 세계가 보충을 멈췄다 — 세계는 보는 사람과 무관해야 한다.
+	void MaintainWorld(float dt);
+
+	// 가장 많이 빈 마을에 이주민 한 명을 들인다.
+	void SettleOneVillager(const int* aliveByVillage);
 	void SpawnWildlife();
 
 	// 거점 앞마당인지 — 몬스터 배치에서 걸러 낸다.
@@ -120,8 +130,13 @@ private:
 	HiddenState  m_Hidden;
 
 	// 스냅샷 주기. 매 프레임 1만 액터를 훑으면 재는 쪽이 더 비싸진다.
-	float m_MonitorTimer = 0.0f;
-	float m_FearDecay    = 12.0f;
+	float m_MonitorTimer  = 0.0f;
+	float m_FearDecay     = 12.0f;
+	float m_MaintainTimer = 0.0f;
+	float m_SettleTimer   = 20.0f;
+
+	// 이주민에게 줄 다음 이름. 마을 생성 때 쓴 자리를 이어받는다.
+	int m_NameCursor = 0;
 
 	// 리젠용 난수. 프레임마다 이어서 써야 같은 자리만 고르지 않는다.
 	unsigned int m_RespawnRng = 0x7E57u;
