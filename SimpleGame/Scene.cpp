@@ -86,10 +86,23 @@ void Scene::UpdateRecursive(Actor* a, float dt, const UpdateContext& ctx)
 
 	a->Update(dt, ctx);
 
-	const std::vector<Actor*>& kids = a->Children();
+	// 자식 목록을 **참조로 들고 있으면 안 된다.**
+	//
+	// Update 안에서 Scene::Add 가 불린다 — 몬스터가 죽으면 DropLoot 이 동전과
+	// 회복약을 씬에 붙인다. Add 는 루트의 자식 벡터에 push_back 하므로, 재할당이
+	// 일어나면 여기서 들고 있던 참조가 끊긴다. 그다음 kids.size() 와 kids[i] 는
+	// 해제된 메모리를 읽는다 — 액터가 갱신되지 않고 사라지거나, 엉뚱한 포인터를
+	// Update 한다.
+	//
+	// 매번 다시 집고, **들어온 시점의 수까지만** 돈다. 이번 프레임에 새로 붙은
+	// 것은 다음 프레임부터 돌기 시작한다.
+	//
+	// CascadeDeath 와 Collect 는 참조를 그대로 쓴다 — Reap 과 Render 안에서는
+	// 아무도 액터를 붙이지 않는다.
+	size_t count = a->Children().size();
 
-	for (size_t i = 0; i < kids.size(); ++i)
-		UpdateRecursive(kids[i], dt, ctx);
+	for (size_t i = 0; i < count && i < a->Children().size(); ++i)
+		UpdateRecursive(a->Children()[i], dt, ctx);
 }
 
 void Scene::Update(float dt, const UpdateContext& ctx)

@@ -1948,6 +1948,19 @@ void Game::Update(float dt)
 	if (Input::Pressed('c'))
 		m_StatsOpen = !m_StatsOpen;
 
+	// 개발용 — 시각을 하루의 1/8 만큼 앞으로 민다.
+	//
+	// 해가 기울기 시작하는 것이 하루의 절반을 지난 뒤라, 그냥 기다리면 밤을
+	// 보기까지 2 분이 걸린다. 게임을 다시 켤 때마다 아침부터 시작하므로
+	// 버그를 잡는 동안에는 밤을 한 번도 못 본다 — 그래서 넣었다.
+	if (Input::Pressed('n'))
+	{
+		m_DayTime += DAY_LENGTH * 0.125f;
+
+		if (m_DayTime >= DAY_LENGTH)
+			m_DayTime -= DAY_LENGTH;
+	}
+
 	// 개발용 — 1레벨을 바로 오간다. 튜토리얼을 매번 지나지 않아도 되게.
 	if (Input::Pressed('0'))
 	{

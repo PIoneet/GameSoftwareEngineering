@@ -1115,7 +1115,6 @@ void NpcActor::Retarget(const UpdateContext& ctx)
 				continue;
 
 			theirFaction = (n->covertCultist && !n->revealed) ? (int)FC_NONE : n->m_Faction;
-
 		}
 		else
 		{
