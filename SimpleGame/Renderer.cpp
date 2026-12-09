@@ -157,6 +157,7 @@ void Renderer::Initialize(int windowSizeX, int windowSizeY)
 		m_CompUniStrength = glGetUniformLocation(m_CompProg, "u_BloomStrength");
 		m_CompUniRes      = glGetUniformLocation(m_CompProg, "u_Resolution");
 		m_CompUniDread    = glGetUniformLocation(m_CompProg, "u_Dread");
+		m_CompUniNight    = glGetUniformLocation(m_CompProg, "u_Night");
 		m_CompUniTime     = glGetUniformLocation(m_CompProg, "u_Time");
 
 		m_Initialized = true;
@@ -565,7 +566,7 @@ static const float BLOOM_RADIUS = 1.00f;
 // 심연에서는 번짐을 좀 더 세게. 예전엔 합성 셰이더가 하던 일이다.
 static const float BLOOM_DREAD_GAIN = 0.45f;
 
-void Renderer::PostProcess(float dread, float time)
+void Renderer::PostProcess(float dread, float night, float time)
 {
 	if (!m_Initialized || !m_TargetsOK)
 		return;
@@ -645,6 +646,7 @@ void Renderer::PostProcess(float dread, float time)
 	glUniform1f(m_CompUniStrength, BLOOM_STRENGTH * (1.0f + BLOOM_DREAD_GAIN * dread));
 	glUniform2f(m_CompUniRes, m_WindowSizeX, m_WindowSizeY);
 	glUniform1f(m_CompUniDread, dread);
+	glUniform1f(m_CompUniNight, night);
 	glUniform1f(m_CompUniTime, time);
 
 	DrawFullscreen(m_CompAttribPos);

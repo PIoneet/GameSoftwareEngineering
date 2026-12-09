@@ -75,6 +75,15 @@ private:
 	// 서지 못하면 세계가 보충을 멈췄다 — 세계는 보는 사람과 무관해야 한다.
 	void MaintainWorld(float dt);
 
+	// 하루의 어디쯤인가 — 0 이 아침, 0.5 가 한낮을 지난 저녁 무렵.
+	float DayPhase() const;
+
+	// 밤의 정도. 0 이 낮, 1 이 한밤. 해가 지고 뜨는 동안은 그 사이 값이다.
+	//
+	// 참/거짓이 아니라 비율로 두는 이유는 화면이 서서히 어두워져야 하기
+	// 때문이다. AI 가 보는 ctx.night 는 이 값을 반으로 잘라 쓴다.
+	float Nightness() const;
+
 	// 가장 많이 빈 마을에 이주민 한 명을 들인다.
 	void SettleOneVillager(const int* aliveByVillage);
 	void SpawnWildlife();
@@ -133,6 +142,9 @@ private:
 	float m_MonitorTimer  = 0.0f;
 	float m_FearDecay     = 12.0f;
 	float m_MaintainTimer = 0.0f;
+
+	// 하루가 흐른 시간(초). DAY_LENGTH 를 넘으면 처음으로 돌아간다.
+	float m_DayTime = 0.0f;
 	float m_SettleTimer   = 20.0f;
 
 	// 이주민에게 줄 다음 이름. 마을 생성 때 쓴 자리를 이어받는다.

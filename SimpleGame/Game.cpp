@@ -26,6 +26,13 @@ static const int VILLAGE_NPC = 20;
 
 // 들판에 깔아 둘 몬스터 기본 마릿수. 사냥당하면 다른 곳에서 다시 찬다.
 static const int MONSTER_BASE = 100;
+
+// 하루의 길이(초).
+//
+// 4 분으로 잡았다. 마을 간 이동이 20 초, 산적의 습격 주기가 70 초이니 하루에
+// 습격이 두어 번 들고 상인이 몇 번 건넌다 — 하루가 한 덩어리의 이야기가 되는
+// 길이다. 더 길면 한 번 앉아서 밤을 못 보고, 더 짧으면 해가 깜박인다.
+static const float DAY_LENGTH = 240.0f;
 static const int BEAST_COUNT = 16;
 
 
@@ -640,6 +647,41 @@ void Game::SpawnBandits()
 
 		++made;
 	}
+}
+
+float Game::DayPhase() const
+{
+	return (DAY_LENGTH > 0.0f) ? (m_DayTime / DAY_LENGTH) : 0.0f;
+}
+
+// 밤의 정도. 0 이 낮, 1 이 한밤.
+//
+// 해가 지고 뜨는 동안을 넉넉히 둔다 — 뚝 끊기면 화면이 깜박이는 것으로 보인다.
+float Game::Nightness() const
+{
+	float p = DayPhase();
+
+	const float DUSK_FROM = 0.52f;   // 해가 기울기 시작
+	const float DUSK_TO   = 0.64f;   // 완전히 밤
+	const float DAWN_FROM = 0.88f;   // 동이 트기 시작
+	const float DAWN_TO   = 1.00f;   // 아침
+
+	if (p < DUSK_FROM)
+		return 0.0f;
+
+	if (p < DUSK_TO)
+	{
+		float t = (p - DUSK_FROM) / (DUSK_TO - DUSK_FROM);
+
+		return t * t * (3.0f - 2.0f * t);
+	}
+
+	if (p < DAWN_FROM)
+		return 1.0f;
+
+	float t = (p - DAWN_FROM) / (DAWN_TO - DAWN_FROM);
+
+	return 1.0f - t * t * (3.0f - 2.0f * t);
 }
 
 // 세계 유지 — 사냥·습격으로 빈 자리를 채운다.
@@ -1507,6 +1549,11 @@ void Game::PushMonitorSnapshot()
 	j += ',';  AppendInt(j, "drawn",   m_Scene.DrawnLastFrame());
 	j += '}';
 
+	// 하루의 어디쯤인지. 산적이 담대해지는 이유를 모니터에서 읽을 수 있어야 한다.
+	j += ',';  AppendNum(j, "dayPhase",  DayPhase(),  3);
+	j += ',';  AppendNum(j, "nightness", Nightness(), 3);
+	j += ',';  AppendBool(j, "night",    Nightness() > 0.5f);
+
 	j += ",\"hidden\":{";
 	AppendInt(j, "fear",  m_Hidden.FearAvg());
 	j += ',';  AppendInt(j, "fearMax", m_Hidden.FearMax());
@@ -1850,8 +1897,9 @@ UpdateContext Game::MakeUpdateContext()
 
 	ctx.paused = m_DialogueOpen || m_StatsOpen;
 
-	// 밤낮 주기는 아직 없다. 생기면 여기서 넘긴다 (§14-7 기회 점수).
-	ctx.night = false;
+	// 밤이 깊으면 기회 점수가 올라간다 (§14-7). 화면이 반쯤 어두워진 뒤부터
+	// 밤으로 센다 — 해가 기울자마자 산적이 담대해지면 너무 이르다.
+	ctx.night = (Nightness() > 0.5f);
 
 	return ctx;
 }
@@ -1974,7 +2022,12 @@ void Game::Update(float dt)
 				--m_Hidden.fear[v];
 	}
 
-	// 세계는 보는 사람과 무관하게 돈다. 모니터가 서지 않아도 보충은 돌아야 한다.
+	// 하루가 흐른다. 세계는 보는 사람과 무관하게 돈다.
+	m_DayTime += dt;
+
+	if (m_DayTime >= DAY_LENGTH)
+		m_DayTime -= DAY_LENGTH;
+
 	MaintainWorld(dt);
 
 	m_MonitorTimer -= dt;
@@ -2339,7 +2392,7 @@ void Game::Render()
 	m_R->EndScene();
 
 	// ── 사후처리 : 블룸 + 색보정 + 비네트 + 그레인 ──
-	m_R->PostProcess(m_Dread, m_Time);
+	m_R->PostProcess(m_Dread, Nightness(), m_Time);
 
 	// ── UI 는 보정 위에 얹는다 ──
 	{

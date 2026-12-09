@@ -38,7 +38,7 @@ public:
 
 	void BeginScene(float r, float g, float b);
 	void EndScene();
-	void PostProcess(float dread, float time);
+	void PostProcess(float dread, float night, float time);
 
 	// 축 정렬 사각형. (x, y) 는 좌상단.
 	void DrawQuad(float x, float y, float w, float h,
@@ -290,6 +290,7 @@ private:
 	GLint  m_CompUniStrength = -1;
 	GLint  m_CompUniRes      = -1;
 	GLint  m_CompUniDread    = -1;
+	GLint  m_CompUniNight    = -1;
 	GLint  m_CompUniTime     = -1;
 
 	// ── 렌더 타깃 ──

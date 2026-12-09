@@ -8,6 +8,7 @@ uniform sampler2D u_Bloom;
 uniform float     u_BloomStrength;   // 얹을 양. 빛 번짐 세기의 주 손잡이 — Renderer.cpp 가 넘긴다
 uniform vec2      u_Resolution;
 uniform float     u_Dread;    // 0 = 마을, 1 = 심연
+uniform float     u_Night;    // 0 = 낮, 1 = 한밤
 uniform float     u_Time;
 
 float Hash(vec2 p)
@@ -43,6 +44,14 @@ void main()
 
 	// 전역 감광 — 황혼
 	col *= 1.0 - (0.08 + 0.28 * u_Dread);
+
+	// ── 밤 ──
+	// 달빛은 어둡고 푸르다. 색도 조금 빠진다 — 어두우면 눈이 색을 덜 본다.
+	// 심연 틴트보다 **앞**에 둔다. 폐허의 푸른 기운은 밤에도 살아 있어야 한다.
+	float nightGrey = dot(col, vec3(0.299, 0.587, 0.114));
+
+	col = mix(col, vec3(nightGrey), u_Night * 0.35);
+	col *= mix(vec3(1.0), vec3(0.42, 0.50, 0.72), u_Night);
 
 	// 심연 틴트
 	col = mix(col, col * vec3(0.60, 1.12, 1.06), u_Dread * 0.55);
