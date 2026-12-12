@@ -21,6 +21,21 @@ enum BeastKind
 	BEAST_CROW
 };
 
+// 바닥에 떨어진 습득물의 종류.
+//
+// 고기와 가죽은 사냥의 전리품이다. 지금은 세기만 하고, 음식과 장비
+// 업그레이드로 쓰는 것은 나중 일이다.
+//
+// BeastKind 와 같은 자리에 둔다 — 그리는 쪽과 액터가 함께 쓰는 이름이다.
+enum PickupKindId
+{
+	PICKUP_XP = 0,
+	PICKUP_COIN,
+	PICKUP_POTION,
+	PICKUP_MEAT,
+	PICKUP_HIDE,
+};
+
 // 모델 하나를 화면에 올릴 때 필요한 인스턴스 정보.
 // 모델 자체는 색도 움직임도 갖고 있지 않다 — 전부 여기서 채워 넣는다.
 struct ModelInstance

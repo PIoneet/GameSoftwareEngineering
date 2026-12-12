@@ -28,6 +28,10 @@ struct PlayerStats
 	int coins;
 	int potions;
 
+	// 사냥의 전리품. 음식과 장비 업그레이드에 쓸 자리를 미리 비워 둔다.
+	int meat;
+	int hides;
+
 	void Reset();
 
 	// 경험치를 더한다. 레벨이 올랐으면 true.

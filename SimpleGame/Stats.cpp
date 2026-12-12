@@ -20,6 +20,8 @@ void PlayerStats::Reset()
 
 	coins   = 0;
 	potions = 2;
+	meat    = 0;
+	hides   = 0;
 
 	Recalc(true);
 }

@@ -296,13 +296,49 @@ public:
 
 	void SetHome(float hx, float hy);
 
+	// 사냥 — 짐승도 때릴 수 있다. 쓰러뜨렸으면 true.
+	//
+	// 사건 기록을 남기지 않는다. 짐승을 잡는 것은 살인도 처치도 아니라
+	// 사냥이므로 마을의 공포도와 무법자 판정에 걸리지 않는다.
+	bool TakeDamage(int amount, float fromX, float fromY, const UpdateContext& ctx);
+
+	bool IsDying()   const { return m_DeathTimer > 0.0f; }
+	int  BeastKind() const { return m_BeastKind; }
+	int  Hp()        const { return m_Hp; }
+	int  MaxHp()     const { return m_MaxHp; }
+
 private:
 	// 늑대는 사슴을 쫓고 사슴은 늑대를 피한다. 좌표만 베껴 둔다.
 	void ScanBeasts(const UpdateContext& ctx);
 
+	// 이빨·뿔·부리가 닿았다.
+	void Strike(const UpdateContext& ctx);
+
+	// 고기와 가죽을 떨군다.
+	void DropLoot(const UpdateContext& ctx);
+
 	int   m_BeastKind;
 	float m_Speed;
 	float m_Alert = 0.0f;
+
+	// ── 전투 ──
+	//
+	// 표적은 플레이어뿐이라 포인터를 들지 않는다 — ctx 가 매 프레임 좌표를
+	// 준다. 그래서 ForgetActor 도 필요 없다.
+	int   m_Hp     = 10;
+	int   m_MaxHp  = 10;
+	int   m_Attack = 2;
+
+	float m_AggroRange = 0.0f;   // 이 거리 안이면 먼저 덤빈다
+	bool  m_Provoked   = false;  // 한 번 맞으면 도망가지 않고 맞선다
+
+	float m_AttackCd   = 0.0f;
+	float m_SwingAnim  = -1.0f;
+	bool  m_HitPending = false;
+	float m_HurtFlash  = 0.0f;
+	float m_DeathTimer = 0.0f;
+	float m_KnockX     = 0.0f;
+	float m_KnockY     = 0.0f;
 
 	float m_HomeX   = 0.0f, m_HomeY   = 0.0f;
 	float m_TargetX = 0.0f, m_TargetY = 0.0f;
@@ -393,7 +429,7 @@ public:
 	int Value()      const { return m_Value; }
 
 private:
-	int   m_Kind;       // 0 경험치 구슬, 1 동전, 2 회복약
+	int   m_Kind;       // PickupKindId
 	int   m_Value;
 	float m_BobSeed;
 	float m_Life;

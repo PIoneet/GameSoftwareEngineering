@@ -807,6 +807,35 @@ void PlayerActor::LandHit(const UpdateContext& ctx)
 			++kills;
 	}
 
+	// ── 짐승 ──
+	//
+	// 사냥이다. 사건 기록을 남기지 않으므로 마을의 공포도와 무법자 판정에
+	// 걸리지 않는다 — 적대 판정도 따지지 않는다. 늑대든 사슴이든 벤다.
+	ctx.scene->QueryNear(WorldX(), WorldY(), ATTACK_REACH, ACTOR_BEAST, hits);
+
+	for (size_t i = 0; i < hits.size(); ++i)
+	{
+		BeastActor* b = (BeastActor*)hits[i];
+
+		if (b->IsDying())
+			continue;
+
+		float dx = b->WorldX() - WorldX();
+		float dy = b->WorldY() - WorldY();
+		float d  = sqrtf(dx * dx + dy * dy);
+
+		float screenDir = IsoScreenX(dx, dy);
+		bool  inFront   = (screenDir * (float)facing) > 0.0f;
+
+		if (!inFront && d > ATTACK_REACH * 0.55f)
+			continue;
+
+		int damage = ctx.stats->attack + (int)(ctx.time * 13.0f) % 4;
+
+		if (b->TakeDamage(damage, WorldX(), WorldY(), ctx))
+			++kills;
+	}
+
 	// 적대하는 NPC 를 벤다. 평소에는 주민이 여기서 걸러진다 —
 	// 적대 판정은 세력이 하고, 칼은 그 결과만 따른다.
 	//
@@ -1688,6 +1717,30 @@ BeastActor::BeastActor(int beastKind)
 	        : (m_BeastKind == BEAST_DEER) ? 2.6f
 	                                      : 1.6f;
 
+	// 셋 다 플레이어를 공격한다. 다만 **먼저** 덤비는 거리가 다르다 —
+	// 늑대는 보면 쫓고, 사슴은 바짝 붙으면 들이받고, 까마귀는 가까이서 쪼아
+	// 댄다. 맞으면 셋 다 도망가지 않고 맞선다 (m_Provoked).
+	switch (m_BeastKind)
+	{
+	case BEAST_WOLF:
+		m_MaxHp = 14; m_Attack = 4; m_AggroRange = 10.0f;
+
+		break;
+
+	case BEAST_DEER:
+		// 사슴이 가장 단단하다. 몸집이 크고 뿔이 있다.
+		m_MaxHp = 20; m_Attack = 3; m_AggroRange = 3.2f;
+
+		break;
+
+	default:
+		m_MaxHp = 6;  m_Attack = 2; m_AggroRange = 5.0f;
+
+		break;
+	}
+
+	m_Hp = m_MaxHp;
+
 	cullPad = 110.0f;
 }
 
@@ -1743,10 +1796,136 @@ void BeastActor::ScanBeasts(const UpdateContext& ctx)
 	}
 }
 
+// 사냥 — 짐승도 때릴 수 있다.
+//
+// 사건 기록을 남기지 않는다. 짐승을 잡는 것은 살인도 처치도 아니라 사냥이므로
+// 마을의 공포도와 무법자 판정에 걸리지 않는다. 사람과 짐승을 같은 저울에
+// 올리지 않는 것이 이 게임의 전제다.
+bool BeastActor::TakeDamage(int amount, float fromX, float fromY, const UpdateContext& ctx)
+{
+	if (m_DeathTimer > 0.0f)
+		return false;
+
+	m_Hp -= amount;
+	m_HurtFlash = 1.0f;
+
+	// 한 번 맞으면 도망가지 않고 맞선다. 사슴도 그렇다 — 몰린 짐승이 더 위험하다.
+	m_Provoked = true;
+	m_Alert    = 1.0f;
+
+	float dx = WorldX() - fromX;
+	float dy = WorldY() - fromY;
+	float d  = sqrtf(dx * dx + dy * dy);
+
+	if (d > 0.01f)
+	{
+		m_KnockX = dx / d * 5.0f;
+		m_KnockY = dy / d * 5.0f;
+	}
+
+	if (m_Hp > 0)
+		return false;
+
+	m_DeathTimer = 0.5f;
+	DropLoot(ctx);
+
+	return true;
+}
+
+// 이빨·뿔·부리가 닿았다. 표적은 플레이어뿐이다.
+void BeastActor::Strike(const UpdateContext& ctx)
+{
+	if (ctx.player == 0)
+		return;
+
+	const wchar_t* who = (m_BeastKind == BEAST_WOLF) ? L"늑대"
+	                   : (m_BeastKind == BEAST_DEER) ? L"사슴"
+	                                                 : L"까마귀";
+
+	ctx.player->Hurt(m_Attack, ctx, who);
+}
+
+// 고기와 가죽.
+//
+// 지금은 세기만 한다. 음식과 장비 업그레이드로 쓰는 것은 나중 일이다.
+void BeastActor::DropLoot(const UpdateContext& ctx)
+{
+	if (ctx.scene == 0)
+		return;
+
+	int meat = 0;
+	int hide = 0;
+
+	switch (m_BeastKind)
+	{
+	case BEAST_DEER:  meat = 2; hide = 1;  break;
+	case BEAST_WOLF:  meat = 1; hide = 1;  break;
+
+	default:          meat = 1; hide = 0;  break;   // 까마귀 — 가죽이 안 나온다
+	}
+
+	if (meat > 0)
+	{
+		PickupActor* p = new PickupActor(PICKUP_MEAT, meat, m_Seed + 3.0f);
+		p->x = x + 0.35f;
+		p->y = y - 0.25f;
+		ctx.scene->Add(p);
+	}
+
+	if (hide > 0)
+	{
+		PickupActor* p = new PickupActor(PICKUP_HIDE, hide, m_Seed + 4.0f);
+		p->x = x - 0.35f;
+		p->y = y + 0.25f;
+		ctx.scene->Add(p);
+	}
+}
+
 void BeastActor::Update(float dt, const UpdateContext& ctx)
 {
 	if (ctx.world == 0)
 		return;
+
+	if (m_HurtFlash > 0.0f) m_HurtFlash -= dt * 3.5f;
+	if (m_AttackCd  > 0.0f) m_AttackCd  -= dt;
+
+	if (m_SwingAnim >= 0.0f)
+	{
+		m_SwingAnim += dt / MONSTER_SWING_TIME;
+
+		// 닿는 순간에 피해를 준다. 달려든 순간이 아니다.
+		if (SwingLanded(m_SwingAnim, m_HitPending))
+		{
+			m_HitPending = false;
+			Strike(ctx);
+		}
+
+		if (m_SwingAnim > 1.0f)
+			m_SwingAnim = -1.0f;
+	}
+
+	// 쓰러지는 중이면 가라앉다가 사라진다.
+	if (m_DeathTimer > 0.0f)
+	{
+		m_DeathTimer -= dt;
+
+		if (m_DeathTimer <= 0.0f)
+			alive = false;
+
+		return;
+	}
+
+	// 맞아서 밀려나는 중인가. 조기 반환하지 않는다 — 아래 애니메이션 블록이
+	// 클립을 돌리고 m_LookIndex 를 정하므로, 건너뛰면 그 프레임만 2D 로 떨어진다.
+	bool knocked = (fabsf(m_KnockX) + fabsf(m_KnockY) > 0.01f);
+
+	if (knocked)
+	{
+		MoveWithCollision(*ctx.world, m_KnockX * dt, m_KnockY * dt, BODY_R * 0.7f);
+
+		m_KnockX *= 0.82f;
+		m_KnockY *= 0.82f;
+	}
 
 	float dxp = ctx.playerX - x;
 	float dyp = ctx.playerY - y;
@@ -1778,11 +1957,50 @@ void BeastActor::Update(float dt, const UpdateContext& ctx)
 		toOther = sqrtf(dxo * dxo + dyo * dyo);
 	}
 
+	// 멀어지면 흥분이 가라앉는다. 안 풀어 주면 한 번 맞은 사슴이 맵을 가로질러
+	// 끝까지 따라온다.
+	if (m_Provoked && toPlayer > m_AggroRange * 2.5f)
+		m_Provoked = false;
+
 	bool fleeing = false;
 	bool hunting = false;
 
+	// 플레이어에게 덤비는가.
+	//
+	// 한 번 맞으면(m_Provoked) 거리를 가리지 않고 맞선다 — 놓아 줄 거리까지는
+	// 쫓는다. 맞지 않았으면 종별 거리 안에 들어왔을 때만 먼저 덤빈다.
+	bool onPlayer = (toPlayer < (m_Provoked ? m_AggroRange * 2.5f : m_AggroRange))
+	             && toPlayer > 0.01f;
+
+	if (onPlayer)
+	{
+		if (toPlayer > 0.95f)
+		{
+			m_TargetX = ctx.playerX;
+			m_TargetY = ctx.playerY;
+
+			hunting = true;
+		}
+		else
+		{
+			// 닿는 거리다. 멈춰 서서 문다.
+			m_TargetX = x;
+			m_TargetY = y;
+
+			FaceByMovement(dxp, dyp);
+
+			if (m_AttackCd <= 0.0f)
+			{
+				m_AttackCd   = 1.3f;
+				m_SwingAnim  = 0.0f;
+				m_HitPending = true;
+			}
+		}
+
+		m_Alert = 1.0f;
+	}
 	// 사슴은 늑대를 사람보다 먼저 걱정한다 — 사람은 멀리 있을 수도 있다.
-	if (m_BeastKind == BEAST_DEER && toOther < 9.0f && toOther > 0.01f)
+	else if (m_BeastKind == BEAST_DEER && toOther < 9.0f && toOther > 0.01f)
 	{
 		m_TargetX = x - dxo / toOther * 9.0f;
 		m_TargetY = y - dyo / toOther * 9.0f;
@@ -1839,7 +2057,7 @@ void BeastActor::Update(float dt, const UpdateContext& ctx)
 	bool  moving   = false;
 	float curSpeed = 0.0f;
 
-	if (d > 0.15f)
+	if (d > 0.15f && !knocked)
 	{
 		// 쫓는 쪽도 질주한다. 배회 속도(2.31)로는 사슴(5.2)을 두 걸음에
 		// 놓쳐 추격이 보이지도 않는다. 4.4 면 따라붙지는 못해도 — 사슴이
@@ -1887,12 +2105,26 @@ void BeastActor::Render(const RenderContext& ctx) const
 
 	float lit = Draw::LightAt(WorldX(), WorldY(), ctx.viewX, ctx.viewY);
 
+	// 쓰러지는 중이면 가라앉으며 어두워진다 — 몬스터와 같은 꼴이다.
+	float sink = 0.0f;
+
+	if (m_DeathTimer > 0.0f)
+	{
+		float t = Clamp01(m_DeathTimer / 0.5f);
+
+		sink = (1.0f - t) * 8.0f;
+		sy  += sink;
+		lit *= t;
+	}
+
 	if (RenderCreature(ctx, m_Pose, m_PoseReady, m_LookIndex,
 	                   WorldX(), WorldY(), Heading(), m_Clip, m_AnimTime,
-	                   m_PrevClip, m_PrevTime, m_Blend, lit))
+	                   m_PrevClip, m_PrevTime, m_Blend, lit,
+	                   -sink / TILE_H, m_HurtFlash))
 		return;
 
-	Draw::Beast(*ctx.r, *ctx.models, sx, sy, lit, ctx.time, m_BeastKind,
+	Draw::Beast(*ctx.r, *ctx.models, sx, sy, lit + m_HurtFlash * 0.7f,
+	            ctx.time, m_BeastKind,
 	            facing, WalkPhase(), WalkAmount(), m_Alert);
 }
 

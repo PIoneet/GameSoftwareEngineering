@@ -2159,9 +2159,19 @@ void Game::CollectPickups()
 				Toast(L"레벨이 올랐다 — C 키로 능력치 분배");
 			}
 		}
-		else if (p->PickupKind() == 1)
+		else if (p->PickupKind() == PICKUP_COIN)
 		{
 			m_Stats.coins += p->Value();
+		}
+		else if (p->PickupKind() == PICKUP_MEAT)
+		{
+			m_Stats.meat += p->Value();
+			Toast(L"고기를 챙겼다");
+		}
+		else if (p->PickupKind() == PICKUP_HIDE)
+		{
+			m_Stats.hides += p->Value();
+			Toast(L"가죽을 챙겼다");
 		}
 		else
 		{

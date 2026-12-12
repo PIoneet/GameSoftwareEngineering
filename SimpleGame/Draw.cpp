@@ -554,17 +554,45 @@ void Draw::Monster(Renderer& r, const ModelLibrary& lib, float sx, float sy,
 void Draw::Pickup(Renderer& r, const ModelLibrary& lib, float sx, float sy,
                   float lit, float time, int kind, float bob)
 {
+	SoftShadow(r, sx, sy, 12.0f, 5.0f, 0.6f);
+
+	// 사냥의 전리품은 모델을 따로 굽지 않고 프리미티브로 그린다 —
+	// 덩어리 하나와 접힌 가죽 한 장이면 알아볼 수 있다.
+	float bobY = sy - 6.0f - sinf(time * 2.6f + bob) * 3.0f;
+
+	if (kind == PICKUP_MEAT)
+	{
+		r.DrawEllipse(bobY * 0.0f + sx, bobY, 13.0f, 9.0f,
+		              0.52f * lit, 0.18f * lit, 0.17f * lit);
+
+		// 기름기 — 위쪽에 밝은 점을 얹어 날고기처럼 보이게.
+		r.DrawEllipse(sx - 2.0f, bobY - 2.0f, 5.0f, 3.0f,
+		              0.78f * lit, 0.40f * lit, 0.38f * lit);
+
+		return;
+	}
+
+	if (kind == PICKUP_HIDE)
+	{
+		// 접어 둔 가죽. 아래가 넓고 위가 좁다.
+		r.DrawQuad(sx, bobY + 2.0f, 16.0f, 6.0f,
+		           0.46f * lit, 0.35f * lit, 0.22f * lit);
+
+		r.DrawQuad(sx, bobY - 3.0f, 12.0f, 5.0f,
+		           0.58f * lit, 0.45f * lit, 0.29f * lit);
+
+		return;
+	}
+
 	int   id = MODEL_ORB;
 	float w  = 14.0f;
 	float h  = 14.0f;
 
-	if (kind == 1)      { id = MODEL_COIN;   w = 14.0f; h = 14.0f; }
-	else if (kind == 2) { id = MODEL_POTION; w = 16.0f; h = 22.0f; }
-
-	SoftShadow(r, sx, sy, 12.0f, 5.0f, 0.6f);
+	if (kind == PICKUP_COIN)        { id = MODEL_COIN;   w = 14.0f; h = 14.0f; }
+	else if (kind == PICKUP_POTION) { id = MODEL_POTION; w = 16.0f; h = 22.0f; }
 
 	// 경험치 구슬은 스스로 빛난다.
-	if (kind == 0)
+	if (kind == PICKUP_XP)
 	{
 		float pulse = 0.6f + 0.4f * sinf(time * 3.4f + bob);
 		LightPool(r, sx, sy, 42.0f, 0.28f, 0.90f, 0.86f, 0.16f * pulse);

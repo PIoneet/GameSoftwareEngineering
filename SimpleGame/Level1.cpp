@@ -214,6 +214,13 @@ void Game::RenderRuinUI()
 	         m_Killed, m_Stats.coins, m_Stats.potions);
 	m_R->DrawString(px + 14.0f, py + 110.0f, buf, 0.78f, 0.74f, 0.66f, 1.0f, FONT_SMALL);
 
+	// 사냥의 전리품은 한 줄 아래. 아직 쓸 데가 없어 모으는 것만 보인다.
+	if (m_Stats.meat > 0 || m_Stats.hides > 0)
+	{
+		swprintf(buf, 192, L"고기 %d      가죽 %d", m_Stats.meat, m_Stats.hides);
+		m_R->DrawString(px + 14.0f, py + 128.0f, buf, 0.70f, 0.60f, 0.50f, 1.0f, FONT_SMALL);
+	}
+
 	// ── 분배 가능 알림 ──
 	if (m_Stats.statPoints > 0 && !m_StatsOpen)
 	{
