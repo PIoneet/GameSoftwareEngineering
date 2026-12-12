@@ -17,7 +17,6 @@ namespace
 	const float NPC_SPEED     = 1.1f;
 
 	const float ATTACK_COOLDOWN = 0.45f;
-	const float ATTACK_REACH    = 2.0f;
 	const float MAGNET_RANGE    = 3.2f;
 
 	// 산적이 야영지에서 마을 쪽으로 내려오는 비율. 0 이면 야영지, 1 이면 마을 중심.
@@ -104,6 +103,29 @@ namespace
 
 	// 소켓 검의 크기. 메시 캐릭터는 1.7 m — 2D 몸통과 같은 키라 배율도 같다.
 	const float SWORD_SCALE = 1.0f;
+
+	// 손 소켓에 쥔 활.
+	//
+	// 검과 달리 호를 덧입히지 않는다. 활은 휘두르는 물건이 아니라 당기는
+	// 물건이고, 당기는 동작은 attack_01 이 팔로 보여 준다.
+	void RenderSocketBow(const RenderContext& ctx, SkinnedPose& pose,
+	                     float wx, float wy, float yaw, float lit)
+	{
+		int socket = ctx.meshes->HandSocket();
+		int bow    = ctx.meshes->BowMesh();
+
+		if (socket < 0 || bow < 0)
+			return;
+
+		const float* socketM = pose.NodeGlobal(socket);
+
+		if (socketM == 0)
+			return;
+
+		ctx.r->DrawSkinned(&bow, 1, ctx.originX, ctx.originY,
+		                   wx, wy, 0.0f, yaw, SWORD_SCALE,
+		                   socketM, 1, 0, lit);
+	}
 
 	// 손 소켓에 쥔 검.
 	//
@@ -253,6 +275,36 @@ namespace
 		rgb[0] = 1.0f + h * 0.80f;
 		rgb[1] = 1.0f - h * 0.45f;
 		rgb[2] = 1.0f - h * 0.50f;
+	}
+
+	// 활의 사거리와 간격.
+	//
+	// 시야(5~8타일)보다 길면 보이지도 않는 적을 쏘게 된다. 8 이면 무장한
+	// 원형의 시야와 비슷해 "보이면 쏜다" 가 성립한다.
+	const float BOW_RANGE    = 8.0f;
+	const float BOW_COOLDOWN = 1.6f;
+
+	// 활 한 발. 쏜 자리에서 표적 쪽으로 날린다.
+	//
+	// 몸 안에서 터지지 않게 조금 앞에서 출발시킨다. 세력이 같으면 화살이
+	// 지나치므로 자기 화살에 맞는 일은 없지만, 발이 아니라 손에서 나가는
+	// 것으로 보여야 한다.
+	void ShootArrow(const UpdateContext& ctx, float fromX, float fromY,
+	                float toX, float toY, int damage, int faction, bool fromPlayer,
+	                bool anyTarget = false)
+	{
+		if (ctx.scene == 0)
+			return;
+
+		float dx = toX - fromX;
+		float dy = toY - fromY;
+		float d  = sqrtf(dx * dx + dy * dy);
+
+		if (d < 0.01f)
+			return;
+
+		ctx.scene->Add(new ArrowActor(fromX + dx / d * 0.7f, fromY + dy / d * 0.7f,
+		                              toX, toY, damage, faction, fromPlayer, anyTarget));
 	}
 
 	// ── 4족 ──
@@ -758,128 +810,116 @@ void PlayerActor::Update(float dt, const UpdateContext& ctx)
 		            m_Clip, m_AnimTime, m_PrevClip, m_PrevTime, m_Blend);
 	}
 
-	// ── 공격 ──
-	if (combatEnabled && Input::Pressed(' ') && m_AttackCd <= 0.0f)
-		DoAttack();
+	// ── 활 ──
+	//
+	// 저절로 쏜다. 적대하는 상대가 사거리에 들어오면 당기기 시작한다 —
+	// 주민은 겨누지 않으므로 마을을 걸어다녀도 화살이 나가지 않는다.
+	//
+	// Shift 를 쥐고 Space 를 누르면 적대 판정을 끈다. 주민도 겨눈다 —
+	// 살인이다. 실수로 쏘지 않도록 일부러 두 손을 쓰게 해 두었다.
+	if (combatEnabled && m_AttackCd <= 0.0f)
+	{
+		bool murder = Input::Pressed(' ') && Input::Shift();
+
+		Actor* target = PickTarget(ctx, murder);
+
+		if (target != 0)
+		{
+			m_AimX    = target->WorldX();
+			m_AimY    = target->WorldY();
+			m_Rampage = murder;
+
+			FaceByMovement(m_AimX - x, m_AimY - y);
+
+			DoAttack();
+		}
+	}
 }
 
-// 휘두르기를 시작한다. 피해는 날이 닿을 때(LandHit) 들어간다.
+// 사거리 안에서 겨눌 상대.
+//
+// 적대 판정을 거치므로 주민은 겨누지 않는다 — 이웃을 쏘려면 Shift 를 쥐어야
+// 한다. 짐승은 **지금 나를 쫓는 것만** 자동으로 겨눈다. 지나가는 사슴까지
+// 저절로 쏘면 들판이 비어 버린다.
+Actor* PlayerActor::PickTarget(const UpdateContext& ctx, bool anyone) const
+{
+	if (ctx.scene == 0)
+		return 0;
+
+	std::vector<Actor*> around;
+	ctx.scene->QueryNear(WorldX(), WorldY(), BOW_RANGE, ACTOR_GENERIC, around);
+
+	Actor* best  = 0;
+	float  bestD = BOW_RANGE * BOW_RANGE;
+
+	for (size_t i = 0; i < around.size(); ++i)
+	{
+		Actor* a    = around[i];
+		int    kind = a->Kind();
+		bool   ok   = false;
+
+		if (kind == ACTOR_MONSTER)
+		{
+			ok = !((MonsterActor*)a)->IsDying();
+		}
+		else if (kind == ACTOR_BEAST)
+		{
+			BeastActor* b = (BeastActor*)a;
+
+			ok = !b->IsDying() && (anyone || b->Hunting());
+		}
+		else if (kind == ACTOR_NPC)
+		{
+			NpcActor* n = (NpcActor*)a;
+
+			if (n->IsDying())
+				continue;
+
+			int theirs = (n->covertCultist && !n->revealed) ? (int)FC_NONE : n->Faction();
+
+			ok = anyone || FactionHostile((int)FC_PARTY, theirs);
+		}
+
+		if (!ok)
+			continue;
+
+		float dx = a->WorldX() - WorldX();
+		float dy = a->WorldY() - WorldY();
+		float d2 = dx * dx + dy * dy;
+
+		if (d2 >= bestD)
+			continue;
+
+		bestD = d2;
+		best  = a;
+	}
+
+	return best;
+}
+
+// 활을 당기기 시작한다. 화살은 다 당긴 뒤에 나간다 (LandHit).
 void PlayerActor::DoAttack()
 {
 	m_AttackCd   = ATTACK_COOLDOWN;
 	m_AttackAnim = 0.0f;
 	m_HitPending = true;
-
-	// Shift 는 **지금** 읽는다. 날이 닿을 때 다시 읽으면 그 사이에 손을
-	// 떼었는지로 주민을 베는지가 갈려, 두 손을 쓰게 한 뜻이 깨진다.
-	m_Rampage = Input::Shift();
 }
 
+// 다 당겼다 — 화살이 나간다.
+//
+// 겨눈 자리는 당기기 시작할 때 베껴 두었다. 그사이 상대가 움직였으면 빗나간다.
+// 활은 그런 무기다.
 void PlayerActor::LandHit(const UpdateContext& ctx)
 {
 	if (ctx.scene == 0 || ctx.stats == 0)
 		return;
 
-	std::vector<Actor*> hits;
-	ctx.scene->QueryNear(WorldX(), WorldY(), ATTACK_REACH, ACTOR_MONSTER, hits);
+	int damage = ctx.stats->attack + (int)(ctx.time * 13.0f) % 4;
 
-	for (size_t i = 0; i < hits.size(); ++i)
-	{
-		MonsterActor* m = (MonsterActor*)hits[i];
-
-		if (m->IsDying())
-			continue;
-
-		float dx = m->WorldX() - WorldX();
-		float dy = m->WorldY() - WorldY();
-		float d  = sqrtf(dx * dx + dy * dy);
-
-		// 바라보는 쪽만 벤다. 아주 가까우면 방향을 따지지 않는다.
-		float screenDir = IsoScreenX(dx, dy);
-		bool  inFront   = (screenDir * (float)facing) > 0.0f;
-
-		if (!inFront && d > ATTACK_REACH * 0.55f)
-			continue;
-
-		int damage = ctx.stats->attack + (int)(ctx.time * 13.0f) % 4;
-
-		if (m->TakeDamage(damage, WorldX(), WorldY(), ctx))
-			++kills;
-	}
-
-	// ── 짐승 ──
-	//
-	// 사냥이다. 사건 기록을 남기지 않으므로 마을의 공포도와 무법자 판정에
-	// 걸리지 않는다 — 적대 판정도 따지지 않는다. 늑대든 사슴이든 벤다.
-	ctx.scene->QueryNear(WorldX(), WorldY(), ATTACK_REACH, ACTOR_BEAST, hits);
-
-	for (size_t i = 0; i < hits.size(); ++i)
-	{
-		BeastActor* b = (BeastActor*)hits[i];
-
-		if (b->IsDying())
-			continue;
-
-		float dx = b->WorldX() - WorldX();
-		float dy = b->WorldY() - WorldY();
-		float d  = sqrtf(dx * dx + dy * dy);
-
-		float screenDir = IsoScreenX(dx, dy);
-		bool  inFront   = (screenDir * (float)facing) > 0.0f;
-
-		if (!inFront && d > ATTACK_REACH * 0.55f)
-			continue;
-
-		int damage = ctx.stats->attack + (int)(ctx.time * 13.0f) % 4;
-
-		if (b->TakeDamage(damage, WorldX(), WorldY(), ctx))
-			++kills;
-	}
-
-	// 적대하는 NPC 를 벤다. 평소에는 주민이 여기서 걸러진다 —
-	// 적대 판정은 세력이 하고, 칼은 그 결과만 따른다.
-	//
-	// Shift 를 쥐고 휘두르면 그 걸름을 끈다. 누구든 벤다.
-	// 실수로 주민을 베는 일이 없도록 일부러 두 손을 쓰게 했다.
-	bool rampage = m_Rampage;
-
-	ctx.scene->QueryNear(WorldX(), WorldY(), ATTACK_REACH, ACTOR_NPC, hits);
-
-	for (size_t i = 0; i < hits.size(); ++i)
-	{
-		NpcActor* n = (NpcActor*)hits[i];
-
-		if (n->IsDying())
-			continue;
-
-		int theirFaction = (n->covertCultist && !n->revealed) ? (int)FC_NONE : n->Faction();
-
-		bool hostile = FactionHostile(FC_PARTY, theirFaction);
-
-		if (!hostile && !rampage)
-			continue;
-
-		float dx = n->WorldX() - WorldX();
-		float dy = n->WorldY() - WorldY();
-		float d  = sqrtf(dx * dx + dy * dy);
-
-		float screenDir = IsoScreenX(dx, dy);
-		bool  inFront   = (screenDir * (float)facing) > 0.0f;
-
-		if (!inFront && d > ATTACK_REACH * 0.55f)
-			continue;
-
-		int damage = ctx.stats->attack + (int)(ctx.time * 13.0f) % 4;
-
-		// 적이 아닌 자를 벤 것은 처치가 아니라 살인이다. 기록도 파급도 다르다.
-		int kind = hostile ? EV_PLAYER_KILL : EV_MURDER;
-
-		if (n->TakeHit(damage, WorldX(), WorldY(), ctx, L"플레이어", kind))
-			++kills;
-
-		if (!hostile)
-			outlaw = true;
-	}
+	// Shift 를 쥐고 쏘면 적대 판정을 끈다. 주민도 맞는다 — 살인이다.
+	// 실수로 쏘지 않도록 일부러 두 손을 쓰게 해 두었다.
+	ShootArrow(ctx, WorldX(), WorldY(), m_AimX, m_AimY,
+	           damage, (int)FC_PARTY, true, m_Rampage);
 }
 
 void PlayerActor::Hurt(int amount, const UpdateContext& ctx, const wchar_t* attacker)
@@ -959,12 +999,9 @@ void PlayerActor::Render(const RenderContext& ctx) const
 				                   m_Pose.Matrices(), m_Pose.JointCount(),
 				                   look.slotColors, lit, tint);
 
-				// 검은 폐허에서만 든다. 마을에서는 애초에 휘두를 수 없다.
+				// 플레이어는 활을 든다. 전투가 열린 곳에서만 꺼낸다.
 				if (combatEnabled)
-				{
-					RenderSocketSword(ctx, m_Pose, WorldX(), WorldY(), Heading(),
-					                  m_Clip, m_AttackAnim, m_AnimTime, lit);
-				}
+					RenderSocketBow(ctx, m_Pose, WorldX(), WorldY(), Heading(), lit);
 
 				return;
 			}
@@ -976,10 +1013,8 @@ void PlayerActor::Render(const RenderContext& ctx) const
 	Draw::Person(*ctx.r, *ctx.models, sx, sy, 1.0f, ctx.time, look,
 	             facing, WalkPhase(), WalkAmount(), Seed(), true);
 
-	// 검은 폐허에서만 든다. 마을에서는 애초에 휘두를 수 없다.
-	// m_AttackAnim 이 음수면 Sword 가 알아서 내린 자세로 그린다.
-	if (combatEnabled)
-		Draw::Sword(*ctx.r, sx, sy, look.scale, facing, m_AttackAnim, 1.0f);
+	// 플레이어는 검을 들지 않는다 — 활로 바뀌었다. 2D 대체 경로에는 활
+	// 그림이 없으므로 아무것도 그리지 않는다. 메시가 없을 때만 타는 길이다.
 }
 
 
@@ -1065,6 +1100,10 @@ void NpcActor::SetupFrom(int archetype, unsigned int seed)
 
 	m_MaxHp = def.hp;
 	m_Hp    = def.hp;
+
+	// 무장한 쪽의 절반이 활을 든다. 시드로 갈라서 회차마다 구성이 달라진다 —
+	// 비무장(주민·농부·성직자)은 애초에 싸우지 않으므로 해당 없다.
+	m_Ranged = m_Armed && (((seed >> 7) & 1u) != 0u);
 
 	m_Traits.faith      = Clamp01(def.faith      + Spread(seed, 1));
 	m_Traits.fear       = Clamp01(def.fear       + Spread(seed, 2));
@@ -1362,6 +1401,7 @@ void NpcActor::Update(float dt, const UpdateContext& ctx)
 {
 	if (m_HurtFlash > 0.0f) m_HurtFlash -= dt * 3.0f;
 	if (m_SwingCd   > 0.0f) m_SwingCd   -= dt;
+	if (m_ShotCd    > 0.0f) m_ShotCd    -= dt;
 
 	if (m_SwingAnim >= 0.0f)
 	{
@@ -1552,6 +1592,24 @@ void NpcActor::Update(float dt, const UpdateContext& ctx)
 		float dy = m_Threat->WorldY() - y;
 		float d  = sqrtf(dx * dx + dy * dy);
 
+		// 활을 들었으면 다가가지 않는다. 사거리 안에 들어오면 멈춰 서서 쏜다.
+		if (m_Ranged && d < BOW_RANGE && d > 1.2f)
+		{
+			FaceByMovement(dx, dy);
+
+			if (m_ShotCd <= 0.0f)
+			{
+				m_ShotCd = BOW_COOLDOWN;
+
+				int damage = 2 + (int)(m_Traits.aggression * 3.0f);
+
+				ShootArrow(ctx, x, y, m_Threat->WorldX(), m_Threat->WorldY(),
+				           damage, m_Faction, false);
+			}
+
+			break;
+		}
+
 		if (d < 1.05f)
 		{
 			m_State      = AG_ATTACK;
@@ -1724,12 +1782,19 @@ void NpcActor::Render(const RenderContext& ctx) const
 				                   m_Pose.Matrices(), m_Pose.JointCount(),
 				                   look.slotColors, lit, tint);
 
-				// 무장한 원형은 검을 들고 있다 — 산적과 자경단이다.
-				// 쓰러지는 중에는 칼을 놓는다.
+				// 무장한 원형은 무기를 들고 있다 — 산적·자경단·병사·신도다.
+				// 절반은 활이고 절반은 검이다. 쓰러지는 중에는 놓는다.
 				if (m_Armed && m_DeathTimer <= 0.0f)
 				{
-					RenderSocketSword(ctx, m_Pose, WorldX(), WorldY(), Heading(),
-					                  m_Clip, m_SwingAnim, m_AnimTime, lit);
+					if (m_Ranged)
+					{
+						RenderSocketBow(ctx, m_Pose, WorldX(), WorldY(), Heading(), lit);
+					}
+					else
+					{
+						RenderSocketSword(ctx, m_Pose, WorldX(), WorldY(), Heading(),
+						                  m_Clip, m_SwingAnim, m_AnimTime, lit);
+					}
 				}
 
 				return;
@@ -1742,8 +1807,9 @@ void NpcActor::Render(const RenderContext& ctx) const
 	Draw::Person(*ctx.r, *ctx.models, sx, sy + sink, litFlash, ctx.time, look,
 	             facing, WalkPhase(), WalkAmount(), Seed(), false);
 
-	// 무장한 원형은 검을 들고 있다. 휘두르는 동작이 그대로 보인다.
-	if (m_Armed && m_DeathTimer <= 0.0f)
+	// 검을 든 쪽만 그린다. 궁수는 2D 활 그림이 없어 맨손으로 보인다 —
+	// 메시가 없을 때만 타는 길이라 그대로 둔다.
+	if (m_Armed && !m_Ranged && m_DeathTimer <= 0.0f)
 		Draw::Sword(*ctx.r, sx, sy, look.scale, facing, m_SwingAnim, lit);
 }
 
@@ -2015,6 +2081,8 @@ void BeastActor::Update(float dt, const UpdateContext& ctx)
 	// 쫓는다. 맞지 않았으면 종별 거리 안에 들어왔을 때만 먼저 덤빈다.
 	bool onPlayer = (toPlayer < (m_Provoked ? m_AggroRange * 2.5f : m_AggroRange))
 	             && toPlayer > 0.01f;
+
+	m_OnPlayer = onPlayer;
 
 	if (onPlayer)
 	{
@@ -2489,6 +2557,199 @@ void MonsterActor::Render(const RenderContext& ctx) const
 // ─────────────────────────────────────────────────────────────────────────
 //  습득물
 // ─────────────────────────────────────────────────────────────────────────
+
+// ─────────────────────────────────────────────────────────────────────────
+//  화살
+// ─────────────────────────────────────────────────────────────────────────
+
+namespace
+{
+	const float ARROW_SPEED = 18.0f;   // 타일/초. 활은 눈으로 따라갈 만큼만 빠르다
+	const float ARROW_HIT_R = 0.55f;   // 맞았다고 볼 거리
+}
+
+ArrowActor::ArrowActor(float fromX, float fromY, float toX, float toY,
+                       int damage, int shooterFaction, bool fromPlayer,
+                       bool anyTarget)
+	: m_VelX(0.0f)
+	, m_VelY(0.0f)
+	, m_Life(1.6f)
+	, m_Damage(damage)
+	, m_Faction(shooterFaction)
+	, m_FromPlayer(fromPlayer)
+	, m_AnyTarget(anyTarget)
+{
+	x = fromX;
+	y = fromY;
+
+	float dx = toX - fromX;
+	float dy = toY - fromY;
+	float d  = sqrtf(dx * dx + dy * dy);
+
+	if (d > 0.01f)
+	{
+		m_VelX = dx / d * ARROW_SPEED;
+		m_VelY = dy / d * ARROW_SPEED;
+	}
+	else
+	{
+		m_VelX = ARROW_SPEED;
+	}
+
+	cullPad = 64.0f;
+}
+
+void ArrowActor::Update(float dt, const UpdateContext& ctx)
+{
+	if (ctx.paused)
+		return;
+
+	m_Life -= dt;
+
+	if (m_Life <= 0.0f)
+	{
+		alive = false;
+		return;
+	}
+
+	x += m_VelX * dt;
+	y += m_VelY * dt;
+
+	// 벽에 박히면 거기서 끝난다. 화살은 얇으니 반지름을 거의 0 으로 둔다.
+	if (ctx.world != 0 && ctx.world->Blocked(x, y, 0.05f))
+	{
+		alive = false;
+		return;
+	}
+
+	if (HitSomething(ctx))
+		alive = false;
+}
+
+// 맞을 상대를 찾아 피해를 준다.
+//
+// 세력이 같으면 지나친다 — 아군 오사는 없다. 짐승은 세력이 없어서 플레이어의
+// 화살만 맞는다(사냥이다). 짐승이 쏘는 일은 없다.
+bool ArrowActor::HitSomething(const UpdateContext& ctx)
+{
+	if (ctx.scene == 0)
+		return false;
+
+	std::vector<Actor*> near;
+	ctx.scene->QueryNear(x, y, ARROW_HIT_R, ACTOR_GENERIC, near);
+
+	for (size_t i = 0; i < near.size(); ++i)
+	{
+		Actor* a    = near[i];
+		int    kind = a->Kind();
+
+		if (kind == ACTOR_PLAYER)
+		{
+			if (m_FromPlayer || ctx.player == 0)
+				continue;
+
+			if (!FactionHostile(m_Faction, (int)FC_PARTY))
+				continue;
+
+			ctx.player->Hurt(m_Damage, ctx, L"화살");
+
+			return true;
+		}
+
+		if (kind == ACTOR_NPC)
+		{
+			NpcActor* n = (NpcActor*)a;
+
+			if (n->IsDying())
+				continue;
+
+			int theirs = (n->covertCultist && !n->revealed) ? (int)FC_NONE : n->Faction();
+
+			if (!m_AnyTarget && !FactionHostile(m_Faction, theirs))
+				continue;
+
+			// 쏜 자가 플레이어면 처치로, 아니면 그냥 죽음으로 기록된다.
+			// 적대하지 않는 자를 쏘았다면 처치가 아니라 살인이다.
+			int kindOfEvent = EV_KILL;
+
+			if (m_FromPlayer)
+			{
+				kindOfEvent = FactionHostile((int)FC_PARTY, theirs) ? EV_PLAYER_KILL
+				                                                    : EV_MURDER;
+			}
+
+			bool died = n->TakeHit(m_Damage, x, y, ctx,
+			                       m_FromPlayer ? L"플레이어" : L"화살", kindOfEvent);
+
+			// 처치 수와 낙인은 쏜 자가 플레이어일 때만. 근접 공격이 하던
+			// 일인데, 활로 바뀌면서 여기로 옮겨 왔다.
+			if (m_FromPlayer && ctx.player != 0)
+			{
+				if (died)
+					++ctx.player->kills;
+
+				// 적대하지 않는 자를 쏘면 무법자가 된다. 되돌릴 수 없다.
+				if (kindOfEvent == EV_MURDER)
+					ctx.player->outlaw = true;
+			}
+
+			return true;
+		}
+
+		if (kind == ACTOR_MONSTER)
+		{
+			MonsterActor* m = (MonsterActor*)a;
+
+			if (m->IsDying() || !FactionHostile(m_Faction, (int)FC_MONSTER))
+				continue;
+
+			if (m->TakeDamage(m_Damage, x, y, ctx) && m_FromPlayer && ctx.player != 0)
+				++ctx.player->kills;
+
+			return true;
+		}
+
+		if (kind == ACTOR_BEAST && m_FromPlayer)
+		{
+			BeastActor* b = (BeastActor*)a;
+
+			if (b->IsDying())
+				continue;
+
+			if (b->TakeDamage(m_Damage, x, y, ctx) && ctx.player != 0)
+				++ctx.player->kills;
+
+			return true;
+		}
+	}
+
+	return false;
+}
+
+void ArrowActor::Render(const RenderContext& ctx) const
+{
+	float sx, sy;
+	ToScreen(*this, ctx, sx, sy);
+
+	// 날아가는 방향을 화면 각도로 옮긴다. 아이소라 수평 성분이 눌린다.
+	float ddx = (m_VelX - m_VelY) * (TILE_W * 0.5f);
+	float ddy = (m_VelX + m_VelY) * (TILE_H * 0.5f);
+
+	float len = sqrtf(ddx * ddx + ddy * ddy);
+
+	if (len < 0.01f)
+		return;
+
+	float rad = atan2f(ddx, -ddy);
+
+	// 자루 → 깃. 가늘고 길어서 한 장이면 화살로 읽힌다.
+	ctx.r->DrawQuadRot(sx, sy - 14.0f, 2.2f, 17.0f, rad,
+	                   0.62f, 0.52f, 0.36f);
+
+	ctx.r->DrawQuadRot(sx - ddx / len * 7.0f, sy - 14.0f - ddy / len * 7.0f,
+	                   4.6f, 4.0f, rad,
+	                   0.86f, 0.84f, 0.78f, 0.9f);
+}
 
 PickupActor::PickupActor(int kind, int value, float bobSeed)
 	: m_Kind(kind)

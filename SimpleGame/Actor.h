@@ -68,7 +68,8 @@ enum ActorKind
 	ACTOR_NPC,
 	ACTOR_BEAST,
 	ACTOR_MONSTER,
-	ACTOR_PICKUP
+	ACTOR_PICKUP,
+	ACTOR_ARROW
 };
 
 // 화면에 놓이는 모든 것의 공통 조상.

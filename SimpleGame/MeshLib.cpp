@@ -72,6 +72,7 @@ void MeshLibrary::LoadAll(Renderer& r)
 	LoadHumanoid(r);
 	LoadCreatures(r);
 	BuildSword(r);
+	BuildBow(r);
 
 	m_Ready = !m_Names.empty();
 
@@ -605,6 +606,86 @@ void MeshLibrary::BuildSword(Renderer& r)
 
 	printf("[MESH] 검 메시 %d (정점 %d)\n", m_SwordMesh,
 	       blade.VertexCount() + fittings.VertexCount() + grip.VertexCount());
+}
+
+// 활 한 자루를 코드로 만들어 올린다.
+//
+// 검과 같은 자리(sk_hand_R)에 붙고, 같은 방식으로 본 하나짜리 팔레트를 받는다.
+// 좌표는 소켓 국소다 — **화살이 나가는 쪽이 +X**이고, 활대는 그와 직각인
+// ±Z 로 뻗는다. 검의 날이 +X 였던 것과 같은 규약이다.
+//
+// 활대의 휘어짐은 축에 정렬된 상자 둘로 계단처럼 흉내 낸다. 화면에서 21 px
+// 짜리라(사람이 54 px) 그 이상 깎아도 보이지 않는다.
+void MeshLibrary::BuildBow(Renderer& r)
+{
+	GltfMesh mesh;
+	mesh.name = "gen_bow";
+
+	const float SRGB[2][3] =
+	{
+		{ 0.34f, 0.23f, 0.14f },   // 0 활대 — 물푸레나무
+		{ 0.78f, 0.74f, 0.64f },   // 1 시위 — 밀랍 먹인 실
+	};
+
+	const char* NAMES[2] = { "fix.bow_wood", "fix.bow_string" };
+
+	std::vector<GltfMaterial> mats;
+
+	for (int i = 0; i < 2; ++i)
+	{
+		GltfMaterial m;
+		m.name = NAMES[i];
+
+		for (int k = 0; k < 3; ++k)
+			m.baseColor[k] = powf(SRGB[i][k], 2.2f);
+
+		mats.push_back(m);
+	}
+
+	GltfPrimitive wood;
+	wood.material = 0;
+
+	// 손잡이
+	PushBox(wood, 0.0f, 0.0f, 0.0f, 0.022f, 0.018f, 0.075f);
+
+	// 활대 — 위아래 대칭. 바깥으로 갈수록 -X 로 젖힌다.
+	for (int s = -1; s <= 1; s += 2)
+	{
+		float z = (float)s;
+
+		PushBox(wood, -0.015f, 0.0f, z * 0.140f, 0.014f, 0.012f, 0.065f);
+		PushBox(wood, -0.050f, 0.0f, z * 0.240f, 0.012f, 0.010f, 0.050f);
+	}
+
+	GltfPrimitive string;
+	string.material = 1;
+
+	PushBox(string, -0.075f, 0.0f, 0.0f, 0.004f, 0.004f, 0.290f);
+
+	GltfPrimitive* parts[2] = { &wood, &string };
+
+	// 정점을 전부 본 0 에 묶는다 — 스킨 경로로 올리기 위한 것이다.
+	for (int i = 0; i < 2; ++i)
+	{
+		int verts = parts[i]->VertexCount();
+
+		for (int v = 0; v < verts; ++v)
+		{
+			for (int k = 0; k < 4; ++k)
+				parts[i]->joints.push_back(0);
+
+			parts[i]->weights.push_back(1.0f);
+			parts[i]->weights.push_back(0.0f);
+			parts[i]->weights.push_back(0.0f);
+			parts[i]->weights.push_back(0.0f);
+		}
+
+		mesh.prims.push_back(*parts[i]);
+	}
+
+	m_BowMesh = r.UploadSkinnedMesh(mesh, mats);
+
+	printf("[MESH] 활 메시 %d\n", m_BowMesh);
 }
 
 const GltfModel& MeshLibrary::CreatureModel(int family) const

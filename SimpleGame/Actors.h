@@ -129,9 +129,12 @@ public:
 	int kills = 0;
 
 private:
-	// 휘두르기 시작과 실제 타격이 갈려 있다 — 피해는 날이 닿을 때 들어간다.
+	// 활을 당기기 시작한다. 화살은 다 당긴 뒤(LandHit) 나간다.
 	void DoAttack();
 	void LandHit(const UpdateContext& ctx);
+
+	// 사거리 안에서 겨눌 상대. anyone 이면 적대를 묻지 않는다(살인).
+	Actor* PickTarget(const UpdateContext& ctx, bool anyone) const;
 
 	float m_AttackCd   = 0.0f;
 	float m_AttackAnim = -1.0f;   // 0~1 진행. 음수면 공격 중이 아님.
@@ -143,6 +146,11 @@ private:
 	// 떼었는지에 따라 주민을 베거나 안 베게 되어, 두 손을 쓰게 한 뜻이 깨진다.
 	bool m_HitPending = false;
 	bool m_Rampage    = false;
+
+	// 당기기 시작할 때 겨눈 자리를 **좌표로** 베껴 둔다. 포인터를 들면
+	// 당기는 사이에 상대가 죽을 수 있다 — 화살은 겨눈 곳으로 날아간다.
+	float m_AimX = 0.0f;
+	float m_AimY = 0.0f;
 };
 
 
@@ -281,6 +289,10 @@ private:
 	float m_DeathTimer  = 0.0f;
 
 	bool  m_HitPending  = false;   // 날이 닿을 때 들어간다
+
+	// 무장한 쪽의 절반은 활을 든다. 활을 들면 다가가지 않고 사거리에서 쏜다.
+	bool  m_Ranged      = false;
+	float m_ShotCd      = 0.0f;
 };
 
 
@@ -306,6 +318,10 @@ public:
 	bool TakeDamage(int amount, float fromX, float fromY, const UpdateContext& ctx);
 
 	bool IsDying()   const { return m_DeathTimer > 0.0f; }
+
+	// 지금 플레이어를 쫓고 있는가. 자동 공격이 이걸 보고 겨눈다 —
+	// 지나가는 사슴까지 저절로 쏘면 들판이 비어 버린다.
+	bool Hunting()   const { return m_OnPlayer; }
 	int  BeastKind() const { return m_BeastKind; }
 	int  Hp()        const { return m_Hp; }
 	int  MaxHp()     const { return m_MaxHp; }
@@ -334,6 +350,7 @@ private:
 
 	float m_AggroRange = 0.0f;   // 이 거리 안이면 먼저 덤빈다
 	bool  m_Provoked   = false;  // 한 번 맞으면 도망가지 않고 맞선다
+	bool  m_OnPlayer   = false;  // 이번 프레임에 플레이어를 노리고 있는가
 
 	float m_AttackCd   = 0.0f;
 	float m_SwingAnim  = -1.0f;
@@ -418,6 +435,44 @@ private:
 // ─────────────────────────────────────────────────────────────────────────
 //  바닥에 떨어진 습득물
 // ─────────────────────────────────────────────────────────────────────────
+
+// ─────────────────────────────────────────────────────────────────────────
+//  화살
+// ─────────────────────────────────────────────────────────────────────────
+
+// 날아가는 화살 하나.
+//
+// 즉시 판정으로 끝내지 않고 실제로 날린다 — 자동 공격은 눌러서 쏘는 것이
+// 아니라서, 화살이 보이지 않으면 작동하는지조차 알 수 없다.
+//
+// **쏜 자를 포인터로 들지 않는다.** 날아가는 0.5 초 사이에 쏜 자가 죽을 수
+// 있고, 그러면 ForgetActor 를 재정의해야 한다. 필요한 것은 "누구 편인지"와
+// "플레이어가 쐈는지" 뿐이라 값으로 베껴 둔다.
+class ArrowActor : public Actor
+{
+public:
+	// anyTarget 이면 적대 판정을 건너뛴다 — 이웃을 쏘는 발(Shift + Space)이다.
+	ArrowActor(float fromX, float fromY, float toX, float toY,
+	           int damage, int shooterFaction, bool fromPlayer,
+	           bool anyTarget = false);
+
+	int  Kind() const { return ACTOR_ARROW; }
+	void Update(float dt, const UpdateContext& ctx);
+	void Render(const RenderContext& ctx) const;
+
+private:
+	// 맞을 상대를 찾아 피해를 준다. 맞혔으면 true.
+	bool HitSomething(const UpdateContext& ctx);
+
+	float m_VelX, m_VelY;
+	float m_Life;
+
+	int  m_Damage;
+	int  m_Faction;      // 쏜 자의 세력. 같은 편은 지나친다
+	bool m_FromPlayer;   // 경험치와 사건 기록의 주인을 가른다
+	bool m_AnyTarget;    // 적대를 묻지 않는다 — 살인에 쓰인다
+};
+
 
 class PickupActor : public Actor
 {

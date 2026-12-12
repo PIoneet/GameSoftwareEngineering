@@ -118,6 +118,9 @@ public:
 	// 코드로 만든 검 메시. 소켓 국소 공간에서 날이 +X 를 본다. 없으면 -1.
 	int SwordMesh() const { return m_SwordMesh; }
 
+	// 코드로 만든 활 메시. 화살이 +X 로 나가고 활대는 ±Z 로 뻗는다. 없으면 -1.
+	int BowMesh() const { return m_BowMesh; }
+
 	// 칼끝이 소켓에서 얼마나 떨어져 있는가(미터). 자취를 그릴 때 쓴다.
 	static float SwordTipX() { return 0.80f; }
 
@@ -152,6 +155,9 @@ private:
 	// 검 한 자루를 상자 몇 개로 만들어 올린다. 팩에 무기 메시가 없다.
 	void BuildSword(Renderer& r);
 
+	// 활 한 자루. 검과 같은 소켓에 붙는다.
+	void BuildBow(Renderer& r);
+
 	// 2m 모듈을 쌓아 건물 한 채를 만든다. modulesX × modulesY 칸.
 	void BuildHouse(std::vector<MeshPiece>& out, int modulesX, int modulesY, bool door);
 
@@ -163,6 +169,7 @@ private:
 	// sk_hand_R 의 노드 번호. 이름으로 찾는 일을 매 프레임 하지 않는다.
 	int m_HandSocket = -1;
 	int m_SwordMesh  = -1;
+	int m_BowMesh    = -1;
 
 	// ── 짐승 ──
 	// 과마다 모델과 파츠 표를 따로 둔다. 종은 과를 가리키기만 한다.
