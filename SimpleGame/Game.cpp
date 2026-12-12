@@ -33,6 +33,7 @@ static const int MONSTER_BASE = 100;
 // 습격이 두어 번 들고 상인이 몇 번 건넌다 — 하루가 한 덩어리의 이야기가 되는
 // 길이다. 더 길면 한 번 앉아서 밤을 못 보고, 더 짧으면 해가 깜박인다.
 static const float DAY_LENGTH = 240.0f;
+
 static const int BEAST_COUNT = 16;
 
 
@@ -647,6 +648,26 @@ void Game::SpawnBandits()
 
 		++made;
 	}
+}
+
+int Game::PartySize() const
+{
+	const std::vector<Actor*>& all = m_Scene.All();
+
+	int n = 0;
+
+	for (size_t i = 0; i < all.size(); ++i)
+	{
+		if (all[i]->Kind() != ACTOR_NPC)
+			continue;
+
+		NpcActor* npc = (NpcActor*)all[i];
+
+		if (npc->InParty() && !npc->IsDying())
+			++n;
+	}
+
+	return n;
 }
 
 float Game::DayPhase() const
@@ -1471,6 +1492,8 @@ void Game::PushMonitorSnapshot()
 		npcs += ',';  AppendNum(npcs, "aggression", n->Trait().aggression, 2);
 		npcs += ',';  AppendNum(npcs, "loyalty",    n->Trait().loyalty,    2);
 
+		npcs += ',';  AppendBool(npcs, "party",  n->InParty());
+		npcs += ',';  AppendBool(npcs, "ranged", n->Ranged());
 		npcs += ',';  AppendBool(npcs, "covert", n->covertCultist);
 		npcs += ',';  AppendBool(npcs, "tuned",  n->isTuned);
 		npcs += ',';  AppendBool(npcs, "erased", n->isErased);
@@ -1947,6 +1970,38 @@ void Game::Update(float dt)
 
 	if (Input::Pressed('c'))
 		m_StatsOpen = !m_StatsOpen;
+
+	// ── 동료 ──
+	//
+	// 가까이 선 사람에게 F 로 같이 가자고 한다. 다시 누르면 보낸다.
+	// 적대하는 자는 받지 않는다 — 산적에게 같이 가자고 할 수는 없다.
+	if (Input::Pressed('f') && m_FocusNpc != 0 && !m_DialogueOpen)
+	{
+		NpcActor* n = m_FocusNpc;
+
+		if (n->InParty())
+		{
+			n->LeaveParty();
+
+			swprintf(m_ToastBuf, 96, L"%s 가 마을로 돌아간다", n->Name());
+			Toast(m_ToastBuf);
+		}
+		else if (FactionHostile((int)FC_PARTY, n->Faction()))
+		{
+			Toast(L"그럴 상대가 아니다");
+		}
+		else if (PartySize() >= PARTY_MAX)
+		{
+			Toast(L"더는 데리고 다닐 수 없다");
+		}
+		else
+		{
+			n->JoinParty((unsigned int)(m_Time * 7919.0f) ^ 0x5A17u);
+
+			swprintf(m_ToastBuf, 96, L"%s 가 따라나선다", n->Name());
+			Toast(m_ToastBuf);
+		}
+	}
 
 	// 개발용 — 시각을 하루의 1/8 만큼 앞으로 민다.
 	//
@@ -2604,7 +2659,11 @@ void Game::RenderUI()
 	if (!m_DialogueOpen && (m_FocusNpc != 0 || m_FocusSigil))
 	{
 		if (m_FocusNpc != 0)
-			swprintf(buf, 192, L"[E]  %s 에게 말 걸기", m_FocusNpc->Name());
+		{
+			swprintf(buf, 192, m_FocusNpc->InParty() ? L"[E] %s 에게 말 걸기   [F] 보내기"
+			                                          : L"[E] %s 에게 말 걸기   [F] 같이 가기",
+			         m_FocusNpc->Name());
+		}
 		else
 			swprintf(buf, 192, L"[E]  비석 살펴보기");
 

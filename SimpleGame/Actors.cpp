@@ -284,6 +284,13 @@ namespace
 	const float BOW_RANGE    = 8.0f;
 	const float BOW_COOLDOWN = 1.6f;
 
+	// 동료가 플레이어를 따라붙는 거리.
+	//
+	// 걷기(1.1)로는 플레이어(4.6)를 절대 못 따라온다. 멀어지면 달리게 하되,
+	// 가까워지면 평소 걸음으로 돌아와야 뒤에 딱 붙어 미끄러지지 않는다.
+	const float FOLLOW_NEAR = 2.4f;    // 이보다 가까우면 서성인다
+	const float FOLLOW_FAR  = 7.0f;    // 이보다 멀면 전력으로 달린다
+
 	// 활 한 발. 쏜 자리에서 표적 쪽으로 날린다.
 	//
 	// 몸 안에서 터지지 않게 조금 앞에서 출발시킨다. 세력이 같으면 화살이
@@ -829,6 +836,9 @@ void PlayerActor::Update(float dt, const UpdateContext& ctx)
 			m_AimY    = target->WorldY();
 			m_Rampage = murder;
 
+			// 동료가 읽는다 — 같은 적을 노리게 하려고 남겨 둔다.
+			m_Target = target;
+
 			FaceByMovement(m_AimX - x, m_AimY - y);
 
 			DoAttack();
@@ -875,6 +885,11 @@ Actor* PlayerActor::PickTarget(const UpdateContext& ctx, bool anyone) const
 			if (n->IsDying())
 				continue;
 
+			// 동료는 겨누지 않는다. Shift 를 쥐었어도 그렇다 — 가장 가까운
+			// 사람이 제 동료라서 실수로 쏘게 되면 파티를 데리고 다닐 수 없다.
+			if (n->InParty())
+				continue;
+
 			int theirs = (n->covertCultist && !n->revealed) ? (int)FC_NONE : n->Faction();
 
 			ok = anyone || FactionHostile((int)FC_PARTY, theirs);
@@ -898,6 +913,12 @@ Actor* PlayerActor::PickTarget(const UpdateContext& ctx, bool anyone) const
 }
 
 // 활을 당기기 시작한다. 화살은 다 당긴 뒤에 나간다 (LandHit).
+void PlayerActor::ForgetActor(const Actor* gone)
+{
+	if (m_Target == gone)
+		m_Target = 0;
+}
+
 void PlayerActor::DoAttack()
 {
 	m_AttackCd   = ATTACK_COOLDOWN;
@@ -1145,6 +1166,56 @@ float NpcActor::AttackChance(const UpdateContext& ctx, bool targetAlone, int gua
 //
 // 매 프레임 돌리면 NPC 수 × 전체 액터 수만큼 훑게 된다. 개체마다 간격을 두고
 // 드문드문 본다 — 사람도 사방을 매 순간 살피지는 않는다.
+// 따라나선다.
+//
+// 세력을 FC_PARTY 로 바꾸는 것이 핵심이다. 그래야 산적이 동료를 적으로 보고,
+// 플레이어의 화살이 같은 편이라 지나친다.
+//
+// 동기도 같이 올린다 — 주민은 동기가 0 이라 그대로 두면 적 앞에서도 손을
+// 들지 않는다. 그리고 맨손으로 따라나서지 않게 무기를 들린다. 절반은 활이다.
+void NpcActor::JoinParty(unsigned int seed)
+{
+	if (m_InParty)
+		return;
+
+	m_InParty    = true;
+	m_WasFaction = m_Faction;
+	m_WasMotive  = m_Motive;
+	m_WasArmed   = m_Armed;
+
+	m_Faction = FC_PARTY;
+
+	// 동료가 겁을 덜 먹는다. 혼자일 때와 일행이 있을 때는 다르다.
+	if (m_Motive < 0.5f)
+		m_Motive = 0.5f;
+
+	if (!m_Armed)
+	{
+		m_Armed  = true;
+		m_Ranged = ((seed >> 5) & 1u) != 0u;
+	}
+
+	m_Threat = 0;
+	m_State  = AG_CALM;
+}
+
+void NpcActor::LeaveParty()
+{
+	if (!m_InParty)
+		return;
+
+	m_InParty = false;
+	m_Faction = m_WasFaction;
+	m_Motive  = m_WasMotive;
+
+	// 빌려 준 무기는 거둔다. 원래 무장이었다면 그대로 둔다.
+	if (!m_WasArmed)
+		m_Armed = false;
+
+	m_Threat = 0;
+	m_State  = AG_CALM;
+}
+
 void NpcActor::JoinCovert()
 {
 	covertCultist = true;
@@ -1222,6 +1293,25 @@ void NpcActor::Retarget(const UpdateContext& ctx)
 
 		bestD = d2;
 		best  = a;
+	}
+
+	// 동료는 플레이어가 겨눈 적을 먼저 노린다.
+	//
+	// 가까운 쪽을 고르는 평소 규칙보다 이쪽이 앞선다 — "플레이어가 공격하면
+	// 같이 공격한다" 는 것이 파티의 요점이다. 사거리 안에 있고 적대하는
+	// 상대일 때만 따른다.
+	if (m_InParty && ctx.player != 0)
+	{
+		Actor* lead = ctx.player->Target();
+
+		if (lead != 0 && lead->alive)
+		{
+			float dx = lead->WorldX() - WorldX();
+			float dy = lead->WorldY() - WorldY();
+
+			if (dx * dx + dy * dy < m_Sight * m_Sight * 2.25f)
+				best = lead;
+		}
 	}
 
 	if (best == 0)
@@ -1472,6 +1562,61 @@ void NpcActor::Update(float dt, const UpdateContext& ctx)
 	// ── 일상 — 집 주변을 배회한다 ──
 	case AG_CALM:
 	{
+		// ── 동료 ──
+		//
+		// 플레이어를 따라간다. 습격 주기도 마을 순회도 하지 않는다 —
+		// 따라나선 사람은 제 일을 접은 것이다.
+		if (m_InParty)
+		{
+			float dx = ctx.playerX - x;
+			float dy = ctx.playerY - y;
+			float d  = sqrtf(dx * dx + dy * dy);
+
+			if (d > FOLLOW_NEAR)
+			{
+				float rush  = (d > FOLLOW_FAR) ? 4.4f : 2.2f;
+				float step  = NPC_SPEED * rush * dt;
+
+				moving = MoveWithCollision(*ctx.world, dx / d * step, dy / d * step,
+				                           BODY_R * 0.8f);
+
+				if (moving)
+					FaceByMovement(dx, dy);
+			}
+			else
+			{
+				// 붙었으면 그 자리에서 서성인다. 플레이어를 중심으로 둔다.
+				m_WaitTimer -= dt;
+
+				if (m_WaitTimer <= 0.0f)
+				{
+					float a = Wobble(m_Seed, ctx.time, 3);
+
+					m_TargetX = ctx.playerX + cosf(a) * 1.6f;
+					m_TargetY = ctx.playerY + sinf(a) * 1.6f;
+
+					m_WaitTimer = 1.6f + Wobble(m_Seed, ctx.time, 11) * 0.5f;
+				}
+
+				float tx = m_TargetX - x;
+				float ty = m_TargetY - y;
+				float td = sqrtf(tx * tx + ty * ty);
+
+				if (td > 0.2f)
+				{
+					float step = NPC_SPEED * dt;
+
+					moving = MoveWithCollision(*ctx.world, tx / td * step, ty / td * step,
+					                           BODY_R * 0.8f);
+
+					if (moving)
+						FaceByMovement(tx, ty);
+				}
+			}
+
+			break;
+		}
+
 		// 산적은 한곳에 머물지 않는다. 야영지와 사람 사는 쪽을 오간다.
 		// 공포도가 높을수록 더 깊이 내려온다 — 마을이 움츠러든 만큼 대담해진다.
 		if (m_Archetype == AT_BANDIT)

@@ -47,6 +47,12 @@ struct LightSource
 //
 // 화면에 놓이는 것은 전부 Scene 안의 액터다. Game 에는 그 위에 얹히는 것들만
 // 남는다 — 퀘스트 진행, 대화, 능력치, 카메라, UI.
+// 데리고 다닐 수 있는 동료 수.
+//
+// 넷이면 화면에서 서로 가리지 않고, 좁은 폐허 복도에서도 길이 막히지 않는다.
+// Level1 의 HUD 도 읽으므로 헤더에 둔다.
+const int PARTY_MAX = 4;
+
 class Game
 {
 public:
@@ -86,6 +92,13 @@ private:
 
 	// 가장 많이 빈 마을에 이주민 한 명을 들인다.
 	void SettleOneVillager(const int* aliveByVillage);
+
+	// 지금 따라다니는 동료 수.
+	int PartySize() const;
+
+	// Toast 는 포인터만 보관하므로, 만들어 넘기는 글은 여기 담아 둔다 —
+	// 지역 버퍼를 넘기면 그리는 시점에 이미 사라져 있다.
+	wchar_t m_ToastBuf[96];
 	void SpawnWildlife();
 
 	// 거점 앞마당인지 — 몬스터 배치에서 걸러 낸다.

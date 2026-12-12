@@ -112,6 +112,13 @@ public:
 
 	float HurtFlash() const { return m_HurtFlash; }
 
+	// 방금 쏜 상대. 동료가 이걸 읽고 같은 적을 노린다.
+	//
+	// 액터를 가리키므로 ForgetActor 를 재정의한다 (CLAUDE.md 4-5).
+	Actor* Target() const { return m_Target; }
+
+	void ForgetActor(const Actor* gone);
+
 	bool combatEnabled = false;   // 폐허에서만 공격이 열린다
 
 	// 적대하지 않는 자를 벤 순간 참이 된다.
@@ -151,6 +158,9 @@ private:
 	// 당기는 사이에 상대가 죽을 수 있다 — 화살은 겨눈 곳으로 날아간다.
 	float m_AimX = 0.0f;
 	float m_AimY = 0.0f;
+
+	// 소유하지 않는다. 동료에게 "이놈을 쳐라" 고 알려 주는 용도뿐이다.
+	Actor* m_Target = 0;
 };
 
 
@@ -176,6 +186,20 @@ public:
 
 	// 원형과 시드로 성향·소속·체력을 한 번에 세운다 (STORY.md §2-5-1).
 	void SetupFrom(int archetype, unsigned int seed);
+
+	// ── 동료 ──
+	//
+	// 파티에 들면 세력이 FC_PARTY 가 된다. 그래야 양방향이 맞는다 — 산적은
+	// 동료를 적으로 보고, 주민은 그대로 이웃으로 보고, 플레이어의 화살은
+	// 같은 편이라 지나친다.
+	//
+	// 원래 세력과 동기는 되돌릴 수 있게 보관한다. 주민은 동기가 0 이라
+	// 그대로 두면 적을 만나도 손을 들지 않는다.
+	void JoinParty(unsigned int seed);
+	void LeaveParty();
+
+	bool InParty() const { return m_InParty; }
+	bool Ranged()  const { return m_Ranged; }
 
 	// 교단에 넘어간다 — 겉은 그대로고 속만 바뀐다 (§2-6).
 	//
@@ -291,6 +315,11 @@ private:
 	bool  m_HitPending  = false;   // 날이 닿을 때 들어간다
 
 	// 무장한 쪽의 절반은 활을 든다. 활을 들면 다가가지 않고 사거리에서 쏜다.
+	bool  m_InParty     = false;
+	int   m_WasFaction  = 0;      // 파티에 들기 전의 세력
+	float m_WasMotive   = 0.0f;
+	bool  m_WasArmed    = false;
+
 	bool  m_Ranged      = false;
 	float m_ShotCd      = 0.0f;
 };

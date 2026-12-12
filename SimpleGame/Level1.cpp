@@ -221,6 +221,15 @@ void Game::RenderRuinUI()
 		m_R->DrawString(px + 14.0f, py + 128.0f, buf, 0.70f, 0.60f, 0.50f, 1.0f, FONT_SMALL);
 	}
 
+	// 동료를 데리고 있으면 몇 명인지 보인다.
+	int party = PartySize();
+
+	if (party > 0)
+	{
+		swprintf(buf, 192, L"동료 %d / %d", party, PARTY_MAX);
+		m_R->DrawString(px + 14.0f, py + 146.0f, buf, 0.62f, 0.78f, 0.70f, 1.0f, FONT_SMALL);
+	}
+
 	// ── 분배 가능 알림 ──
 	if (m_Stats.statPoints > 0 && !m_StatsOpen)
 	{
