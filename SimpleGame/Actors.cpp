@@ -1255,6 +1255,48 @@ void NpcActor::ForgetActor(const Actor* gone)
 	m_State  = AG_CALM;
 }
 
+// 쓰러진 자리에 남는 것.
+//
+// 전에는 아무것도 남지 않았다 — 산적을 베도 동전도 경험치도 없었다. 사람형
+// 적이 주된 상대인데 보상이 통째로 빠져 있었다.
+//
+// 경험치 구슬은 **플레이어가 죽인 경우에만** 떨어진다. 아무나 죽어도 구슬이
+// 나오면 산적의 습격을 구경하며 레벨을 올릴 수 있다. 주머니는 누가 죽였든
+// 남는다 — 시체를 뒤지는 것은 전장에서 할 수 있는 일이다.
+//
+// 살인(EV_MURDER)에는 아무것도 주지 않는다. 이웃을 벤 대가는 이미 공포도와
+// 무법자 낙인으로 치르고 있고, 거기에 보상까지 얹을 이유가 없다.
+void NpcActor::DropLoot(const UpdateContext& ctx, int eventKind)
+{
+	if (ctx.scene == 0 || eventKind == EV_MURDER)
+		return;
+
+	unsigned int roll = (unsigned int)(ctx.time * 1000.0f)
+	                  + (unsigned int)(m_Seed * 131.0f);
+
+	// 무기를 든 쪽이 주머니도 두껍다 — 산적·자경단·병사다.
+	int coins = m_Armed ? (4 + (int)(roll % 9u)) : (int)(roll % 4u);
+
+	if (coins > 0)
+	{
+		PickupActor* purse = new PickupActor(PICKUP_COIN, coins, m_Seed + 1.0f);
+		purse->x = x + 0.35f;
+		purse->y = y - 0.25f;
+		ctx.scene->Add(purse);
+	}
+
+	if (eventKind != EV_PLAYER_KILL)
+		return;
+
+	// 질긴 상대일수록, 해칠 마음이 컸던 상대일수록 많이 준다.
+	int xp = ArchetypeInfo(m_Archetype).hp / 2 + (int)(m_Motive * 12.0f);
+
+	PickupActor* orb = new PickupActor(PICKUP_XP, xp, m_Seed);
+	orb->x = x;
+	orb->y = y;
+	ctx.scene->Add(orb);
+}
+
 bool NpcActor::TakeHit(int amount, float fromX, float fromY, const UpdateContext& ctx,
                        const wchar_t* attacker, int eventKind)
 {
@@ -1288,6 +1330,8 @@ bool NpcActor::TakeHit(int amount, float fromX, float fromY, const UpdateContext
 
 	m_DeathTimer = 0.8f;
 	m_State      = AG_CALM;
+
+	DropLoot(ctx, eventKind);
 
 	// ── 사망의 파급 (§14-5) ──
 	// 지워진 자의 죽음은 아무 파문도 남기지 않는다 (R6). 기억되지 않으니까.
@@ -2185,24 +2229,28 @@ void MonsterActor::DropLoot(const UpdateContext& ctx)
 		return;
 
 	// 경험치 구슬은 반드시 떨어진다.
-	PickupActor* orb = new PickupActor(0, m_XpReward, m_Seed);
+	PickupActor* orb = new PickupActor(PICKUP_XP, m_XpReward, m_Seed);
 	orb->x = x;
 	orb->y = y;
 	ctx.scene->Add(orb);
 
 	unsigned int roll = (unsigned int)(ctx.time * 1000.0f) + (unsigned int)(m_Seed * 71.0f);
 
+	// 두 판정이 같은 주사위를 쓰고 있었다 — 회복약이 나오면 동전이 **반드시**
+	// 같이 나왔다. 독립이어야 할 확률이 묶여 있었다. 한 번 섞어 갈라 쓴다.
+	unsigned int roll2 = roll * 1664525u + 1013904223u;
+
 	if ((roll % 100u) < 45u)
 	{
-		PickupActor* coin = new PickupActor(1, 3 + (int)(roll % 7u), m_Seed + 1.0f);
+		PickupActor* coin = new PickupActor(PICKUP_COIN, 3 + (int)(roll % 7u), m_Seed + 1.0f);
 		coin->x = x + 0.4f;
 		coin->y = y - 0.3f;
 		ctx.scene->Add(coin);
 	}
 
-	if ((roll % 100u) < 18u)
+	if (((roll2 >> 8) % 100u) < 18u)
 	{
-		PickupActor* potion = new PickupActor(2, 1, m_Seed + 2.0f);
+		PickupActor* potion = new PickupActor(PICKUP_POTION, 1, m_Seed + 2.0f);
 		potion->x = x - 0.4f;
 		potion->y = y + 0.3f;
 		ctx.scene->Add(potion);

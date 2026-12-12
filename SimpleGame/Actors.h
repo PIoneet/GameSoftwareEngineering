@@ -222,6 +222,9 @@ public:
 
 	// 휘두른 칼이 닿는 순간의 타격. Update 가 진행도를 보고 부른다.
 	void LandSwing(const UpdateContext& ctx);
+
+	// 쓰러진 자리에 남는 것. eventKind 로 누가 죽였는지 갈린다.
+	void DropLoot(const UpdateContext& ctx, int eventKind);
 	void LearnRumor(unsigned int id);
 
 private:
