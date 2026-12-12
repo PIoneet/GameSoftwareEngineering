@@ -242,6 +242,19 @@ namespace
 		pose.Sample(ctx.meshes->Humanoid(), clip, animTime);
 	}
 
+	// 맞은 직후의 붉은 섬광.
+	//
+	// 틴트는 셰이더에서 곱셈이라 1 보다 크면 밝아진다. 밝기(u_Lit)만 올리면
+	// 하얗게 들뜨기만 해서 "맞았다" 로 읽히지 않는다 — 붉게 물들어야 한다.
+	void HurtTint(float hurt, float* rgb)
+	{
+		float h = Clamp01(hurt);
+
+		rgb[0] = 1.0f + h * 0.80f;
+		rgb[1] = 1.0f - h * 0.45f;
+		rgb[2] = 1.0f - h * 0.50f;
+	}
+
 	// ── 4족 ──
 
 	// 짐승 종류 → 카탈로그의 종.
@@ -424,7 +437,7 @@ namespace
 	                    int lookIndex, float wx, float wy, float yaw,
 	                    int clip, float animTime,
 	                    int prevClip, float prevTime, float blend,
-	                    float lit, float h = 0.0f)
+	                    float lit, float h = 0.0f, float hurt = 0.0f)
 	{
 		if (ctx.meshes == 0 || !ctx.meshes->HasCreatures() || lookIndex < 0)
 			return false;
@@ -446,11 +459,14 @@ namespace
 
 		// 릭은 어깨높이 1 m 로 구워져 있다 (카탈로그 _note). 종별 크기는
 		// scale 로만 준다 — 메시를 다시 굽지 않아도 늑대와 큰뿔사슴이 나온다.
+		float tint[3];
+		HurtTint(hurt, tint);
+
 		ctx.r->DrawSkinned(&look.parts[0], (int)look.parts.size(),
 		                   ctx.originX, ctx.originY,
 		                   wx, wy, h, yaw, look.scale,
 		                   pose.Matrices(), pose.JointCount(),
-		                   look.slotColors, lit);
+		                   look.slotColors, lit, tint);
 
 		return true;
 	}
@@ -903,11 +919,16 @@ void PlayerActor::Render(const RenderContext& ctx) const
 				SamplePose(m_Pose, ctx.meshes->Humanoid(), m_Clip, m_AnimTime,
 				           m_PrevClip, m_PrevTime, m_Blend);
 
+				// 플레이어도 맞으면 붉게 물든다. 전에는 아무 표시가 없어서
+				// 체력 막대를 보지 않으면 맞은 줄도 몰랐다.
+				float tint[3];
+				HurtTint(m_HurtFlash, tint);
+
 				ctx.r->DrawSkinned(&look.parts[0], (int)look.parts.size(),
 				                   ctx.originX, ctx.originY,
 				                   WorldX(), WorldY(), 0.0f, Heading(), 1.0f,
 				                   m_Pose.Matrices(), m_Pose.JointCount(),
-				                   look.slotColors, lit);
+				                   look.slotColors, lit, tint);
 
 				// 검은 폐허에서만 든다. 마을에서는 애초에 휘두를 수 없다.
 				if (combatEnabled)
@@ -1585,9 +1606,9 @@ void NpcActor::Render(const RenderContext& ctx) const
 
 	float lit = Draw::LightAt(WorldX(), WorldY(), ctx.viewX, ctx.viewY);
 
-	// 맞은 직후엔 잠깐 하얗게 뜬다.
-	if (m_HurtFlash > 0.0f)
-		lit += m_HurtFlash * 0.7f;
+	// 맞은 직후의 표시. 2D 경로는 밝기만 올려 하얗게 뜨지만, 메시 경로는
+	// 아래에서 붉은 틴트를 쓴다 — 밝기만으로는 "맞았다" 로 읽히지 않는다.
+	float litFlash = lit + ((m_HurtFlash > 0.0f) ? m_HurtFlash * 0.7f : 0.0f);
 
 	// ── 스킨 메시 ──
 	//
@@ -1620,12 +1641,15 @@ void NpcActor::Render(const RenderContext& ctx) const
 
 				// 가라앉는 만큼 높이를 내린다. 스프라이트는 화면 y 를 밀면
 				// 되지만 메시는 월드 높이를 받으므로 픽셀을 타일로 되돌린다.
+				float tint[3];
+				HurtTint(m_HurtFlash, tint);
+
 				ctx.r->DrawSkinned(&look.parts[0], (int)look.parts.size(),
 				                   ctx.originX, ctx.originY,
 				                   WorldX(), WorldY(), -sink / TILE_H,
 				                   Heading(), 1.0f,
 				                   m_Pose.Matrices(), m_Pose.JointCount(),
-				                   look.slotColors, lit);
+				                   look.slotColors, lit, tint);
 
 				// 무장한 원형은 검을 들고 있다 — 산적과 자경단이다.
 				// 쓰러지는 중에는 칼을 놓는다.
@@ -1642,7 +1666,7 @@ void NpcActor::Render(const RenderContext& ctx) const
 
 	const PersonLook& look = LookAt(m_Look);
 
-	Draw::Person(*ctx.r, *ctx.models, sx, sy + sink, lit, ctx.time, look,
+	Draw::Person(*ctx.r, *ctx.models, sx, sy + sink, litFlash, ctx.time, look,
 	             facing, WalkPhase(), WalkAmount(), Seed(), false);
 
 	// 무장한 원형은 검을 들고 있다. 휘두르는 동작이 그대로 보인다.
@@ -2169,10 +2193,12 @@ void MonsterActor::Render(const RenderContext& ctx) const
 
 	// 가라앉는 만큼 높이를 내린다. 스프라이트는 화면 y 를 밀면 되지만 메시는
 	// 월드 높이를 받으므로 픽셀을 타일로 되돌려야 한다 (1 타일 = TILE_H px).
+	// 피격 섬광을 메시 경로에도 넘긴다. 전에는 2D 쪽(Draw::Monster)에만 줬는데
+	// 몬스터가 메시로 그려지면서 **맞아도 아무 표시가 없었다.**
 	if (RenderCreature(ctx, m_Pose, m_PoseReady, m_LookIndex,
 	                   WorldX(), WorldY(), Heading(), m_Clip, m_AnimTime,
 	                   m_PrevClip, m_PrevTime, m_Blend, lit,
-	                   -sink / TILE_H))
+	                   -sink / TILE_H, m_HurtFlash))
 		return;
 
 	Draw::Monster(*ctx.r, *ctx.models, sx, sy, lit, ctx.time, m_MonsterKind,

@@ -67,11 +67,14 @@ public:
 	// **파츠를 한 번에 넘긴다.** 본 팔레트(29 x 16 = 464 floats)는 한 사람분이
 	// 하나뿐인데 파츠마다 올리면 열 배로 샌다 — 실제로 그렇게 했다가 fps 가
 	// 171 에서 77 로 주저앉았다.
+	// tint 는 개체별 색 변주 3 floats. 0 이면 흰색(변주 없음)이다.
+	// 곱셈이라 1 보다 크면 밝아진다 — 피격 섬광이 이걸 쓴다.
 	void DrawSkinned(const int* meshIds, int meshCount,
 	                 float originX, float originY,
 	                 float wx, float wy, float h, float yaw, float scale,
 	                 const float* jointMatrices, int jointCount,
-	                 const float* slotColors, float lit);
+	                 const float* slotColors, float lit,
+	                 const float* tint = 0);
 
 	// 메시 패스를 열고 닫는다. 그 사이에만 깊이 기록이 켜진다.
 	void BeginMeshPass();

@@ -963,7 +963,8 @@ void Renderer::DrawSkinned(const int* meshIds, int meshCount,
                            float originX, float originY,
                            float wx, float wy, float h, float yaw, float scale,
                            const float* jointMatrices, int jointCount,
-                           const float* slotColors, float lit)
+                           const float* slotColors, float lit,
+                           const float* tint)
 {
 	if (!m_Initialized || m_SkinProg == 0 || meshIds == 0 || meshCount <= 0)
 		return;
@@ -983,7 +984,11 @@ void Renderer::DrawSkinned(const int* meshIds, int meshCount,
 	glUniform1f(m_SkinUniScale,  scale);
 	glUniform2f(m_SkinUniRes,    m_WindowSizeX, m_WindowSizeY);
 	glUniform2f(m_SkinUniTile,   TILE_W, TILE_H);
-	glUniform3f(m_SkinUniTint,   1.0f, 1.0f, 1.0f);
+	if (tint != 0)
+		glUniform3f(m_SkinUniTint, tint[0], tint[1], tint[2]);
+	else
+		glUniform3f(m_SkinUniTint, 1.0f, 1.0f, 1.0f);
+
 	glUniform1f(m_SkinUniLit,    lit);
 
 	if (jointCount > MAX_JOINTS)
