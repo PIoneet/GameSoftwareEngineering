@@ -18,7 +18,8 @@ namespace
 	int    s_Port    = 0;
 	SOCKET s_Listen  = INVALID_SOCKET;
 
-	std::string s_Snapshot = "{}";
+	std::string s_Snapshot    = "{}";
+	std::string s_MapSnapshot = "{}";
 
 	// 대시보드는 디스크에서 읽는다. 셰이더와 같은 방식이라 고칠 때
 	// 다시 빌드하지 않아도 된다 — 새로고침이면 끝이다.
@@ -130,6 +131,13 @@ namespace
 			return;
 		}
 
+		if (path == "/map.json")
+		{
+			Respond(client, "200 OK", "application/json; charset=utf-8", s_MapSnapshot);
+
+			return;
+		}
+
 		if (path == "/" || path == "/index.html" || path == "/monitor.html")
 		{
 			std::string html;
@@ -228,6 +236,12 @@ void Monitor::SetSnapshot(const char* json)
 {
 	if (json != 0)
 		s_Snapshot = json;
+}
+
+void Monitor::SetMapSnapshot(const char* json)
+{
+	if (json != 0)
+		s_MapSnapshot = json;
 }
 
 void Monitor::Poll()

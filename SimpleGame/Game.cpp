@@ -1368,6 +1368,95 @@ void Game::SpreadRumors()
 	}
 }
 
+// 지형 스냅샷 — 레벨이 바뀔 때 한 번만 만든다.
+//
+// 타일을 글자 하나씩 줄줄이 이어 붙인다. 224x224 면 5 만 자, 50 KB 쯤 되는데
+// 한 번만 보내므로 괜찮다. 줄여 보내면 1.5 타일짜리 길이 샘플링에서 빠져
+// 지도에 길이 안 보인다 — 길은 세계의 뼈대라 빠지면 안 된다.
+void Game::PushMapSnapshot()
+{
+	// Monitor::Running() 으로 막지 않는다. 레벨은 모니터가 서기 전에 세워질 수
+	// 있고(Game::Init 이 먼저다), 그러면 지도가 영원히 비어 있게 된다 —
+	// 세계 유지를 모니터에서 떼어낼 때 겪은 것과 같은 결합이다.
+	// 레벨당 한 번 50 KB 짜리 글을 만드는 값은 재지 않아도 된다.
+	std::string j;
+	j.reserve(MAP_W * MAP_H + 2048);
+
+	j += '{';
+
+	AppendInt(j, "w", MAP_W);
+	j += ',';  AppendInt(j, "h", MAP_H);
+	j += ',';  AppendStr(j, "level", (m_Level == LEVEL_VILLAGE) ? "village" : "ruin");
+
+	// 레벨이 바뀌면 브라우저가 이걸 보고 지형을 다시 받아 간다.
+	j += ',';  AppendInt(j, "stamp", m_MapStamp);
+
+	// ── 타일 ──
+	j += ",\"tiles\":\"";
+
+	for (int y = 0; y < MAP_H; ++y)
+	for (int x = 0; x < MAP_W; ++x)
+	{
+		char c = '.';
+
+		switch (m_World.Tile(x, y))
+		{
+		case TILE_GRASS:    c = 'g';  break;
+		case TILE_MEADOW:   c = 'm';  break;
+		case TILE_PATH:     c = 'p';  break;
+		case TILE_SAND:     c = 's';  break;
+		case TILE_SHALLOW:  c = 'h';  break;
+		case TILE_WATER:    c = 'w';  break;
+		case TILE_FLOOR:    c = 'f';  break;
+
+		default:            c = '#';  break;   // 벽
+		}
+
+		j += c;
+	}
+
+	j += '"';
+
+	// ── 고정 지물 ──
+	// 마을과 야영지는 좌표가 상수라 브라우저가 알 수 없다. 같이 실어 보낸다.
+	j += ",\"villages\":[";
+
+	for (int i = 0; i < VILLAGE_COUNT; ++i)
+	{
+		if (i > 0)
+			j += ',';
+
+		j += '{';
+
+		j += "\"name\":";
+		AppendJsonString(j, VILLAGES[i].name);
+
+		j += ',';  AppendNum(j, "x", VILLAGES[i].x, 1);
+		j += ',';  AppendNum(j, "y", VILLAGES[i].y, 1);
+		j += ',';  AppendNum(j, "r", VILLAGE_RADIUS, 1);
+		j += ',';  AppendStr(j, "style", StyleName(VILLAGES[i].style));
+
+		j += '}';
+	}
+
+	j += "],\"camps\":[";
+
+	for (int i = 0; i < BANDIT_CAMP_COUNT; ++i)
+	{
+		if (i > 0)
+			j += ',';
+
+		j += '{';
+		AppendNum(j, "x", BANDIT_CAMPS[i].x, 1);
+		j += ',';  AppendNum(j, "y", BANDIT_CAMPS[i].y, 1);
+		j += '}';
+	}
+
+	j += "]}";
+
+	Monitor::SetMapSnapshot(j.c_str());
+}
+
 void Game::PushMonitorSnapshot()
 {
 	if (!Monitor::Running())
@@ -1397,6 +1486,13 @@ void Game::PushMonitorSnapshot()
 	std::string npcs;
 	npcs.reserve(16384);
 
+	// 지도에 찍을 좌표. 몬스터 100 · 짐승 40 쯤이라 x/y 만 담는다.
+	std::string mobs;
+	std::string beasts;
+
+	mobs.reserve(4096);
+	beasts.reserve(2048);
+
 	int nNpc = 0, nAliveNpc = 0, nMonster = 0, nAliveMonster = 0;
 	int nBeast = 0, nProp = 0, nPickup = 0;
 	int byKind[3] = { 0, 0, 0 };
@@ -1415,6 +1511,15 @@ void Game::PushMonitorSnapshot()
 		if (k == ACTOR_BEAST)
 		{
 			++nBeast;
+
+			if (!beasts.empty())
+				beasts += ',';
+
+			beasts += '{';
+			AppendNum(beasts, "x", a->WorldX(), 1);
+			beasts += ',';  AppendNum(beasts, "y", a->WorldY(), 1);
+			beasts += '}';
+
 			continue;
 		}
 
@@ -1441,6 +1546,17 @@ void Game::PushMonitorSnapshot()
 
 			if (mk >= 0 && mk < 3)
 				++byKind[mk];
+
+			if (!m->IsDying())
+			{
+				if (!mobs.empty())
+					mobs += ',';
+
+				mobs += '{';
+				AppendNum(mobs, "x", a->WorldX(), 1);
+				mobs += ',';  AppendNum(mobs, "y", a->WorldY(), 1);
+				mobs += '}';
+			}
 
 			continue;
 		}
@@ -1572,6 +1688,10 @@ void Game::PushMonitorSnapshot()
 	j += ',';  AppendInt(j, "drawn",   m_Scene.DrawnLastFrame());
 	j += '}';
 
+	// level 은 위(perf 앞)에 이미 실려 있다. 여기서는 지도 도장만 더한다 —
+	// 브라우저가 이게 바뀌면 /map.json 을 다시 받아 간다.
+	j += ',';  AppendInt(j, "mapStamp", m_MapStamp);
+
 	// 하루의 어디쯤인지. 산적이 담대해지는 이유를 모니터에서 읽을 수 있어야 한다.
 	j += ',';  AppendNum(j, "dayPhase",  DayPhase(),  3);
 	j += ',';  AppendNum(j, "nightness", Nightness(), 3);
@@ -1618,6 +1738,10 @@ void Game::PushMonitorSnapshot()
 	j += ',';  AppendInt(j, "kills", m_Killed);
 	j += ',';  AppendBool(j, "outlaw", (m_Player != 0) && m_Player->outlaw);
 	j += '}';
+
+	// 지도에 찍을 좌표.
+	j += ",\"monsters\":[" + mobs + "]";
+	j += ",\"beasts\":["   + beasts + "]";
 
 	// ── 지역별 ──
 	j += ",\"districts\":[";
@@ -1820,6 +1944,10 @@ void Game::BuildVillageScene()
 	Prof::SetLabel("village");
 
 	m_World.Generate();
+
+	// 지형이 새로 섰다. 모니터의 지도가 다시 받아 가게 도장을 올린다.
+	++m_MapStamp;
+	PushMapSnapshot();
 
 	// 레벨이 바뀌면 사건과 추이도 끊는다. 폐허에서 죽은 기록이
 	// 마을 타임라인에 섞이면 읽을 수 없는 로그가 된다.

@@ -31,6 +31,9 @@ void Game::EnterRuin(unsigned int seed)
 
 	m_World.GenerateRuin(seed);
 
+	++m_MapStamp;
+	PushMapSnapshot();
+
 	EventLog::Clear();
 	m_History.clear();
 

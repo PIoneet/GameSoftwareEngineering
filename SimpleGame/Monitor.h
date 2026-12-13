@@ -26,6 +26,13 @@ namespace Monitor
 	// 최신 스냅샷을 갈아 끼운다. 호출한 쪽의 버퍼는 여기서 복사한다.
 	void SetSnapshot(const char* json);
 
+	// 지형 스냅샷 — 레벨이 바뀔 때만 갈아 끼운다.
+	//
+	// 매 틱 보내는 상태와 갈라 둔 이유는 크기다. 타일 224x224 는 글자 5 만
+	// 자라서 0.5 초마다 보낼 것이 못 된다. 지형은 레벨이 바뀌기 전에는
+	// 변하지 않으므로 /map.json 으로 따로 받아 간다.
+	void SetMapSnapshot(const char* json);
+
 	// 대기 중인 요청을 처리한다. 매 프레임 한 번 부른다.
 	void Poll();
 }

@@ -188,6 +188,22 @@
 </section>
 
 <section>
+	<h2>지도</h2>
+	<div class="sub" id="maphead">지형을 받는 중…</div>
+	<canvas id="map" width="448" height="448"
+	        style="width:100%;max-width:520px;image-rendering:pixelated;
+	               border-radius:8px;display:block;margin-top:8px"></canvas>
+	<div class="sub" style="margin-top:6px">
+		<span style="color:#d8d0bc">■</span> 주민
+		<span style="color:#e0704a">■</span> 산적
+		<span style="color:#9be0c8">■</span> 동료
+		<span style="color:#b060d0">■</span> 몬스터
+		<span style="color:#c8a060">■</span> 짐승
+		<span style="color:#ffe070">◆</span> 플레이어
+	</div>
+</section>
+
+<section>
 	<h2>추이 · 최근 2분</h2>
 	<div class="charts" id="charts"></div>
 </section>
@@ -423,10 +439,169 @@ document.getElementById("filters").addEventListener("click", e => {
 	if (last) render(last);
 });
 
+
+// ── 지도 ────────────────────────────────────────────────────────────────
+//
+// 지형은 /map.json 에서 한 번만 받는다 (레벨당 5 만 자). 그 위에 매 틱
+// 액터를 얹는다. 지형을 매번 받으면 0.5 초마다 50 KB 가 오간다.
+let mapData  = null;
+let mapStamp = -1;
+let terrain  = null;   // 지형만 그려 둔 밑그림. 액터는 그 위에 얹는다
+
+const TILE_COLOR = {
+	g: "#2a3a24",   // 풀
+	m: "#34462b",   // 초지
+	p: "#4a3f2c",   // 길
+	s: "#4a4230",   // 모래
+	h: "#2a4450",   // 얕은 물
+	w: "#1b3240",   // 물
+	f: "#30302e",   // 폐허 바닥
+	"#": "#14140f", // 벽
+	".": "#000000",
+};
+
+async function loadMap(stamp) {
+	try {
+		const r = await fetch("/map.json", { cache: "no-store" });
+		const d = await r.json();
+
+		if (!d.tiles || !d.w) return;
+
+		mapData  = d;
+		mapStamp = stamp;
+
+		// 밑그림을 한 번만 굽는다. 매 틱 5 만 픽셀을 다시 찍을 이유가 없다.
+		terrain = document.createElement("canvas");
+		terrain.width  = d.w;
+		terrain.height = d.h;
+
+		const tx  = terrain.getContext("2d");
+		const img = tx.createImageData(d.w, d.h);
+
+		for (let i = 0; i < d.w * d.h; ++i) {
+			const hex = TILE_COLOR[d.tiles[i]] || "#000000";
+
+			img.data[i * 4 + 0] = parseInt(hex.substr(1, 2), 16);
+			img.data[i * 4 + 1] = parseInt(hex.substr(3, 2), 16);
+			img.data[i * 4 + 2] = parseInt(hex.substr(5, 2), 16);
+			img.data[i * 4 + 3] = 255;
+		}
+
+		tx.putImageData(img, 0, 0);
+
+		document.getElementById("maphead").textContent =
+			(d.level === "ruin" ? "폐허" : "마을과 들판") + " · " + d.w + " x " + d.h + " 타일";
+	} catch (err) {
+		document.getElementById("maphead").textContent = "지형을 받지 못했다";
+	}
+}
+
+function drawMap(d) {
+	const cv = document.getElementById("map");
+	const g  = cv.getContext("2d");
+
+	if (!terrain || !mapData) return;
+
+	const W = mapData.w;
+	const S = cv.width / W;          // 타일당 화면 픽셀
+
+	g.imageSmoothingEnabled = false;
+	g.clearRect(0, 0, cv.width, cv.height);
+	g.drawImage(terrain, 0, 0, cv.width, cv.height);
+
+	// ── 마을 ──
+	// 공포도에 따라 붉어진다. 숫자 표를 보지 않아도 어느 마을이 떠는지 보인다.
+	const fearOf = {};
+
+	(d.districts || []).forEach(x => { fearOf[x.name] = x.fear; });
+
+	(mapData.villages || []).forEach(v => {
+		const f = (fearOf[v.name] || 0) / 100;
+
+		g.beginPath();
+		g.arc(v.x * S, v.y * S, v.r * S, 0, 6.2832);
+		g.strokeStyle = "rgba(" + Math.round(120 + 135 * f) + ","
+		                        + Math.round(190 - 130 * f) + ",160,0.55)";
+		g.lineWidth = 1.5;
+		g.stroke();
+
+		g.fillStyle = "rgba(232,226,210,0.86)";
+		g.font = "11px system-ui, sans-serif";
+		g.textAlign = "center";
+		g.fillText(v.name, v.x * S, v.y * S - v.r * S - 4);
+	});
+
+	// ── 산적 야영지 ──
+	(mapData.camps || []).forEach(c => {
+		g.fillStyle = "rgba(224,112,74,0.85)";
+		g.fillRect(c.x * S - 3, c.y * S - 3, 6, 6);
+	});
+
+	// ── 액터 ──
+	// 몬스터와 짐승은 수가 많아 점 하나로, 사람은 세력 색으로 찍는다.
+	const dot = (x, y, color, size) => {
+		g.fillStyle = color;
+		g.fillRect(x * S - size * 0.5, y * S - size * 0.5, size, size);
+	};
+
+	(d.monsters || []).forEach(m => dot(m.x, m.y, "rgba(176,96,208,0.75)", 3));
+	(d.beasts   || []).forEach(b => dot(b.x, b.y, "rgba(200,160,96,0.70)", 3));
+
+	(d.npcs || []).forEach(n => {
+		let c = "rgba(216,208,188,0.75)";
+
+		if (n.party)                c = "rgba(155,224,200,0.95)";
+		else if (n.faction === "bandit")  c = "rgba(224,112,74,0.9)";
+		else if (n.faction === "choir")   c = "rgba(190,150,230,0.9)";
+		else if (n.faction === "silence") c = "rgba(120,180,220,0.9)";
+
+		dot(n.x, n.y, c, n.party ? 4 : 3);
+
+		// 교전 중이면 테를 두른다 — 어디서 싸움이 났는지 한눈에 보인다.
+		if (n.state === "hostile" || n.state === "attack") {
+			g.strokeStyle = "rgba(255,120,90,0.8)";
+			g.lineWidth = 1;
+			g.strokeRect(n.x * S - 3, n.y * S - 3, 6, 6);
+		}
+	});
+
+	// ── 플레이어 ──
+	if (d.player) {
+		const px = d.player.x * S;
+		const py = d.player.y * S;
+
+		g.beginPath();
+		g.moveTo(px, py - 6);
+		g.lineTo(px + 5, py);
+		g.lineTo(px, py + 6);
+		g.lineTo(px - 5, py);
+		g.closePath();
+
+		g.fillStyle   = "#ffe070";
+		g.fill();
+		g.strokeStyle = "rgba(0,0,0,0.6)";
+		g.lineWidth   = 1;
+		g.stroke();
+	}
+
+	// ── 밤 ──
+	if (d.nightness > 0.01) {
+		g.fillStyle = "rgba(20,30,70," + (d.nightness * 0.45).toFixed(3) + ")";
+		g.fillRect(0, 0, cv.width, cv.height);
+	}
+}
+
 async function poll() {
 	try {
 		const r = await fetch("/state.json", { cache: "no-store" });
-		render(await r.json());
+		const d = await r.json();
+
+		// 지형은 레벨이 바뀔 때만 다시 받는다.
+		if (d.mapStamp !== undefined && d.mapStamp !== mapStamp)
+			await loadMap(d.mapStamp);
+
+		render(d);
+		drawMap(d);
 	} catch (err) {
 		document.getElementById("offline").style.display = "block";
 		document.getElementById("head").textContent = "연결 끊김";

@@ -93,6 +93,12 @@ private:
 	// 가장 많이 빈 마을에 이주민 한 명을 들인다.
 	void SettleOneVillager(const int* aliveByVillage);
 
+	// 지형 스냅샷 — 레벨이 바뀔 때만 만든다. /map.json 으로 나간다.
+	void PushMapSnapshot();
+
+	// 지형이 바뀔 때마다 오른다. 브라우저가 이걸 보고 다시 받아 간다.
+	int m_MapStamp = 0;
+
 	// 지금 따라다니는 동료 수.
 	int PartySize() const;
 
