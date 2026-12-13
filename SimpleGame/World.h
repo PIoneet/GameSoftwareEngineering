@@ -121,6 +121,20 @@ const float SHORE_Y = 146.0f;
 const float SIGIL_X = 112.8f;
 const float SIGIL_Y = 146.8f;
 
+// 폐허로 내려가는 입구.
+//
+// 애쉬게이트와 라벤홀을 잇는 길 중간에서 13 타일 비켜 세웠다 — 그 구간에는
+// 원래 아무것도 없었다. 두 마을에서 똑같이 47.7 타일이라 어느 쪽에서 출발해도
+// 같은 거리다. 길에서 보이되 길을 막지는 않는 자리다.
+//
+// 전에는 폐허에 개발용 `0` 키로만 들어갈 수 있었다. 세계에서 걸어갈 수 있는
+// 곳이 마을과 야영지뿐이면, 아무리 넓어도 돌아다닐 이유가 없다.
+const float RUIN_ENTRY_X = 67.3f;
+const float RUIN_ENTRY_Y = 50.4f;
+
+// 이 거리 안에 서면 내려갈 수 있다.
+const float RUIN_ENTRY_RANGE = 2.6f;
+
 // 한 방의 범위 (양 끝 포함)
 struct Room
 {
@@ -161,6 +175,9 @@ private:
 
 	// 길목의 산적 야영지
 	void PlaceOutposts();
+
+	// 폐허로 내려가는 입구. 채석장이 무너진 자리다.
+	void PlaceRuinEntrance();
 
 	// 거점 주변을 비운다 — 숲이 야영지 위에 자라지 않게.
 	void ClearArea(float cx, float cy, float radius);

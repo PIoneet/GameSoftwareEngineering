@@ -238,6 +238,13 @@ private:
 	NpcActor* m_FocusNpc   = 0;
 	bool      m_FocusSigil = false;
 
+	// 폐허 입구 앞에 서 있는가. 그러면 E 가 내려가는 데 쓰인다.
+	bool      m_FocusEntry = false;
+
+	// 폐허에서 올라올 때 입구 앞에 선다. 마을 광장으로 되돌리면 걸어온 길이
+	// 없던 일이 된다.
+	bool      m_ReturnToEntry = false;
+
 	// ── 연출 ──
 	bool  m_JournalOpen = false;
 	float m_TitleTimer  = 5.5f;

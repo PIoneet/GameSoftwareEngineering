@@ -1439,7 +1439,10 @@ void Game::PushMapSnapshot()
 		j += '}';
 	}
 
-	j += "],\"camps\":[";
+	j += "],\"entry\":{";
+	AppendNum(j, "x", RUIN_ENTRY_X, 1);
+	j += ',';  AppendNum(j, "y", RUIN_ENTRY_Y, 1);
+	j += "},\"camps\":[";
 
 	for (int i = 0; i < BANDIT_CAMP_COUNT; ++i)
 	{
@@ -1974,8 +1977,20 @@ void Game::BuildVillageScene()
 	BuildLights();
 
 	m_Player = new PlayerActor();
-	m_Player->x = m_World.SpawnX();
-	m_Player->y = m_World.SpawnY();
+
+	// 폐허에서 올라온 것이면 내려갔던 자리에 선다.
+	if (m_ReturnToEntry)
+	{
+		m_Player->x = RUIN_ENTRY_X;
+		m_Player->y = RUIN_ENTRY_Y + 3.2f;   // 입구 앞, 다시 안 빨려 들어가게
+
+		m_ReturnToEntry = false;
+	}
+	else
+	{
+		m_Player->x = m_World.SpawnX();
+		m_Player->y = m_World.SpawnY();
+	}
 
 	// 마을 바깥에도 몬스터와 산적이 있다. 이제 여기서도 칼을 쓴다.
 	m_Player->combatEnabled = true;
@@ -2166,9 +2181,25 @@ void Game::Update(float dt)
 		if (Input::Pressed('e'))
 		{
 			if (m_FocusNpc != 0)
+			{
 				StartDialogue(DialogueSetForNpc(m_FocusNpc), m_FocusNpc);
+			}
+			else if (m_FocusEntry)
+			{
+				if (m_Level == LEVEL_RUIN)
+				{
+					ReturnToVillage();
+				}
+				else
+				{
+					// 내려갈 때마다 새 폐허다. 시드는 시각에서 뽑는다.
+					EnterRuin((unsigned int)(m_Time * 997.0f) + 4242u);
+				}
+			}
 			else if (m_FocusSigil)
+			{
 				StartDialogue(DialogueSetForSigil(), 0);
+			}
 		}
 	}
 
@@ -2292,13 +2323,22 @@ void Game::UpdateInteraction()
 {
 	m_FocusNpc   = 0;
 	m_FocusSigil = false;
+	m_FocusEntry = false;
 
-	// 폐허에는 말 걸 상대도 비석도 없다.
-	if (m_Level == LEVEL_RUIN || m_Player == 0)
+	if (m_Player == 0)
 		return;
 
 	float px = m_Player->WorldX();
 	float py = m_Player->WorldY();
+
+	// 폐허에는 말 걸 상대도 비석도 없다. 올라가는 자리만 본다.
+	if (m_Level == LEVEL_RUIN)
+	{
+		if (Dist(px, py, m_World.SpawnX(), m_World.SpawnY()) < RUIN_ENTRY_RANGE)
+			m_FocusEntry = true;
+
+		return;
+	}
 
 	// 변수 이름을 near 로 두면 안 된다 — <windows.h> 가 near / far 를
 	// 빈 매크로로 정의해 두어서 선언문이 통째로 깨진다. DrawText 와 같은 함정이다.
@@ -2317,6 +2357,15 @@ void Game::UpdateInteraction()
 	{
 		m_FocusNpc   = 0;
 		m_FocusSigil = true;
+	}
+
+	// 폐허 입구는 더 좁게 잡는다 — 지나가다 실수로 내려가면 안 된다.
+	// 가장 좁으므로 다른 것을 모두 밀어낸다.
+	if (Dist(px, py, RUIN_ENTRY_X, RUIN_ENTRY_Y) < RUIN_ENTRY_RANGE)
+	{
+		m_FocusNpc   = 0;
+		m_FocusSigil = false;
+		m_FocusEntry = true;
 	}
 }
 
@@ -2784,13 +2833,18 @@ void Game::RenderUI()
 	                0.46f, 0.45f, 0.42f, 1.0f, FONT_SMALL);
 
 	// ── 상호작용 프롬프트 ──
-	if (!m_DialogueOpen && (m_FocusNpc != 0 || m_FocusSigil))
+	if (!m_DialogueOpen && (m_FocusNpc != 0 || m_FocusSigil || m_FocusEntry))
 	{
 		if (m_FocusNpc != 0)
 		{
 			swprintf(buf, 192, m_FocusNpc->InParty() ? L"[E] %s 에게 말 걸기   [F] 보내기"
 			                                          : L"[E] %s 에게 말 걸기   [F] 같이 가기",
 			         m_FocusNpc->Name());
+		}
+		else if (m_FocusEntry)
+		{
+			swprintf(buf, 192, (m_Level == LEVEL_RUIN) ? L"[E]  밖으로 올라간다"
+			                                           : L"[E]  무너진 채석장으로 내려간다");
 		}
 		else
 			swprintf(buf, 192, L"[E]  비석 살펴보기");

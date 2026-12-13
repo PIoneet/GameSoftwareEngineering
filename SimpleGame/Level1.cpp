@@ -75,9 +75,12 @@ void Game::EnterRuin(unsigned int seed)
 
 void Game::ReturnToVillage()
 {
+	// 내려갔던 자리로 올라온다.
+	m_ReturnToEntry = true;
+
 	BuildVillageScene();
 
-	Toast(L"라벤홀로 돌아왔다");
+	Toast(L"채석장 밖으로 올라왔다");
 }
 
 void Game::SpawnRuinMonsters()

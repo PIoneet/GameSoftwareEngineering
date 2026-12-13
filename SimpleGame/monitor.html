@@ -200,6 +200,7 @@
 		<span style="color:#b060d0">■</span> 몬스터
 		<span style="color:#c8a060">■</span> 짐승
 		<span style="color:#ffe070">◆</span> 플레이어
+		<span style="color:#96d2e6">○</span> 폐허 입구
 	</div>
 </section>
 
@@ -536,6 +537,23 @@ function drawMap(d) {
 		g.fillStyle = "rgba(224,112,74,0.85)";
 		g.fillRect(c.x * S - 3, c.y * S - 3, 6, 6);
 	});
+
+	// ── 폐허 입구 ──
+	if (mapData.entry) {
+		const ex = mapData.entry.x * S;
+		const ey = mapData.entry.y * S;
+
+		g.strokeStyle = "rgba(150,210,230,0.9)";
+		g.lineWidth = 2;
+		g.beginPath();
+		g.arc(ex, ey, 5, 0, 6.2832);
+		g.stroke();
+
+		g.fillStyle = "rgba(232,226,210,0.8)";
+		g.font = "10px system-ui, sans-serif";
+		g.textAlign = "center";
+		g.fillText("채석장", ex, ey - 9);
+	}
 
 	// ── 액터 ──
 	// 몬스터와 짐승은 수가 많아 점 하나로, 사람은 세력 색으로 찍는다.

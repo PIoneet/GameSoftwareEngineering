@@ -239,6 +239,7 @@ void World::Generate()
 		PlaceVillageAt(VILLAGES[i].x, VILLAGES[i].y, VILLAGES[i].style);
 
 	PlaceOutposts();
+	PlaceRuinEntrance();
 	PlaceShore();
 	PlaceForest();
 
@@ -506,6 +507,53 @@ void World::PlaceOutposts()
 
 		Add(OBJ_ROCK, cx - 7.0f, cy + 5.0f, 0.4f, 0.35f, 40.0f, 26.0f, true);
 	}
+}
+
+// 폐허로 내려가는 입구 — 무너진 채석장.
+//
+// 길에서 샛길로 들어오면 돌을 캐낸 자리가 나오고, 그 안쪽이 무너져 아래로
+// 뚫려 있다. 기둥 둘을 문설주처럼 세워 "여기가 입구다" 가 읽히게 한다.
+//
+// 입구 자체는 **막지 않는다.** 밟고 설 수 있어야 E 로 내려간다.
+void World::PlaceRuinEntrance()
+{
+	const float cx = RUIN_ENTRY_X;
+	const float cy = RUIN_ENTRY_Y;
+
+	ClearArea(cx, cy, 10.0f);
+
+	// 길에서 들어오는 샛길. 가장 가까운 길목(애쉬게이트-라벤홀 중간)으로 잇는다.
+	CarvePath(cx, cy,
+	          (VILLAGES[0].x + VILLAGES[4].x) * 0.5f,
+	          (VILLAGES[0].y + VILLAGES[4].y) * 0.5f,
+	          1.1f);
+
+	// 파낸 바닥은 맨땅이다.
+	ForceSand(cx, cy, 5.0f);
+
+	// ── 문설주 ──
+	// 입구를 사이에 두고 둘. 가운데는 비워 둔다 — 걸어 들어가야 하니까.
+	Add(OBJ_PILLAR, cx - 2.6f, cy - 0.4f, 0.5f, 0.5f, 44.0f, 62.0f, true);
+	Add(OBJ_PILLAR, cx + 2.6f, cy - 0.4f, 0.5f, 0.5f, 44.0f, 62.0f, true);
+
+	// ── 무너진 돌무더기 ──
+	// 입구 뒤를 둘러 "여기서 끊긴다" 는 느낌을 준다.
+	Add(OBJ_RUBBLE, cx - 1.6f, cy - 3.0f, 0.5f, 0.4f, 42.0f, 26.0f, true);
+	Add(OBJ_RUBBLE, cx + 1.8f, cy - 3.2f, 0.5f, 0.4f, 40.0f, 24.0f, true);
+	Add(OBJ_RUBBLE, cx,        cy - 4.2f, 0.6f, 0.4f, 52.0f, 30.0f, true);
+
+	// ── 캐다 만 바위 ──
+	Add(OBJ_ROCK, cx - 5.4f, cy + 1.2f, 0.5f, 0.45f, 52.0f, 34.0f, true);
+	Add(OBJ_ROCK, cx + 5.0f, cy + 2.4f, 0.45f, 0.4f, 46.0f, 30.0f, true);
+	Add(OBJ_ROCK, cx + 4.2f, cy - 3.4f, 0.4f, 0.35f, 38.0f, 26.0f, true);
+
+	// ── 버리고 간 것들 ──
+	// 사람이 있었다가 떠난 자리로 읽혀야 한다.
+	Add(OBJ_CRATE, cx - 4.0f, cy + 3.6f, 0.4f, 0.4f, 34.0f, 30.0f, true);
+	Add(OBJ_STUMP, cx + 2.2f, cy + 4.0f, 0.4f, 0.4f, 36.0f, 24.0f, true);
+
+	// 등불 하나. 밤에 멀리서도 보이게 — 블룸이 이걸 집어 준다.
+	Add(OBJ_LANTERN, cx - 3.2f, cy + 0.6f, 0.35f, 0.35f, 26.0f, 44.0f, true);
 }
 
 void World::PlaceShore()
@@ -1099,6 +1147,16 @@ void World::GenerateRuin(unsigned int seed)
 		m_SpawnX = (float)(MAP_W / 2);
 		m_SpawnY = (float)(MAP_H / 2);
 	}
+
+	// ── 5-1) 올라가는 자리 ──
+	//
+	// 내려온 곳으로 다시 올라간다. 표시가 없으면 넓은 폐허에서 어디로 나가야
+	// 할지 알 수 없다 — 전에는 개발용 키 말고 나갈 방법이 아예 없었다.
+	//
+	// 밟고 설 수 있어야 하므로 시작점 자체는 비워 두고, 둘레만 꾸민다.
+	Add(OBJ_RUBBLE, m_SpawnX - 1.8f, m_SpawnY - 1.6f, 0.5f, 0.4f, 42.0f, 26.0f, true);
+	Add(OBJ_RUBBLE, m_SpawnX + 1.9f, m_SpawnY - 1.5f, 0.5f, 0.4f, 40.0f, 24.0f, true);
+	Add(OBJ_LANTERN, m_SpawnX, m_SpawnY - 2.4f, 0.35f, 0.35f, 26.0f, 44.0f, true);
 
 	// ── 6) 물웅덩이 — 방 구석에만 둔다. 가운데를 막으면 길이 끊긴다. ──
 	for (size_t i = 2; i < m_Rooms.size(); ++i)
