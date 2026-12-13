@@ -217,6 +217,13 @@ void World::Generate()
 		else if (d < 1.18f) m_Tiles[y][x] = TILE_SAND;
 	}
 
+	// ── 2-1) 어촌 옆의 만 ───────────────────────────────────────────
+	PlaceShoreBay();
+
+	// ── 2-2) 마을 둘레의 땅 ─────────────────────────────────────────
+	// 길보다 **먼저** 칠한다. 길은 그 위에 나야 한다.
+	PaintBiomes();
+
 	// ── 3) 길 ───────────────────────────────────────────────────────
 	// 이웃한 마을끼리 고리로 잇는다. 어느 마을에서 출발해도 양쪽으로 길이 있고,
 	// 소문을 나르는 NPC 와 산적이 같은 길을 쓴다.
@@ -240,7 +247,9 @@ void World::Generate()
 
 	PlaceOutposts();
 	PlaceRuinEntrance();
+	PlaceWaysides();
 	PlaceShore();
+	ScatterBiomeObjects();
 	PlaceForest();
 
 	BuildGrid();
@@ -515,6 +524,224 @@ void World::PlaceOutposts()
 // 뚫려 있다. 기둥 둘을 문설주처럼 세워 "여기가 입구다" 가 읽히게 한다.
 //
 // 입구 자체는 **막지 않는다.** 밟고 설 수 있어야 E 로 내려간다.
+// 어느 마을의 땅인가.
+//
+// 가장 가까운 마을이 BIOME_RADIUS 안이면 그 성격이 땅을 물들인다. 마을 사이가
+// 91 타일이라 34 로 잡으면 가운데 23 타일은 어느 쪽도 아닌 들판으로 남는다 —
+// 경계가 맞닿으면 땅이 칼로 자른 듯 갈려 보인다.
+//
+// outBlend 는 0(가장자리)에서 1(마을 한복판)로 간다. 가장자리로 갈수록 옅게
+// 섞어야 띠가 보이지 않는다.
+int World::BiomeAt(float x, float y, float& outBlend) const
+{
+	outBlend = 0.0f;
+
+	int   best  = -1;
+	float bestD = BIOME_RADIUS;
+
+	for (int i = 0; i < VILLAGE_COUNT; ++i)
+	{
+		float dx = x - VILLAGES[i].x;
+		float dy = y - VILLAGES[i].y;
+		float d  = sqrtf(dx * dx + dy * dy);
+
+		if (d < bestD)
+		{
+			bestD = d;
+			best  = VILLAGES[i].style;
+		}
+	}
+
+	if (best < 0)
+		return -1;
+
+	float t = 1.0f - bestD / BIOME_RADIUS;
+
+	outBlend = t * t * (3.0f - 2.0f * t);
+
+	return best;
+}
+
+// 어촌 옆의 만.
+//
+// 그레이미어는 "호숫가 어촌" 인데 물에서 51 타일 떨어져 있었다. 마을을 옮기면
+// 오각형이 깨지고 마을 간 이동이 20 초라는 규격도 흐트러지므로, 물을 마을
+// 옆으로 가져온다. 물가가 마을 경계에서 2 타일 밖에 닿는다.
+void World::PlaceShoreBay()
+{
+	for (int y = 0; y < MAP_H; ++y)
+	for (int x = 0; x < MAP_W; ++x)
+	{
+		float dx = ((float)x - BAY_CX) / BAY_RX;
+		float dy = ((float)y - BAY_CY) / BAY_RY;
+		float d  = dx * dx + dy * dy;
+
+		// 호수와 같은 방식으로 가장자리를 흐트러뜨린다 — 타원이 그대로 보이면
+		// 사람이 판 저수지처럼 읽힌다.
+		d += (SmoothNoise((float)x * 0.15f + 19.0f, (float)y * 0.15f + 11.0f) - 0.5f) * 0.32f;
+
+		if      (d < 0.74f) m_Tiles[y][x] = TILE_WATER;
+		else if (d < 0.94f) m_Tiles[y][x] = TILE_SHALLOW;
+		else if (d < 1.22f) m_Tiles[y][x] = TILE_SAND;
+	}
+}
+
+// 마을마다 둘레의 땅을 물들인다.
+//
+// 타일이 여섯 가지뿐이라(풀·초지·길·모래·여울·물) 크게 칠할 수는 없다.
+// 대신 비율을 틀어 "여기는 다른 땅이다" 가 읽히게 한다.
+void World::PaintBiomes()
+{
+	for (int y = 0; y < MAP_H; ++y)
+	for (int x = 0; x < MAP_W; ++x)
+	{
+		TileType t = m_Tiles[y][x];
+
+		// 물과 길은 건드리지 않는다. 물은 지형의 뼈대고 길은 아직 안 났다.
+		if (t != TILE_GRASS && t != TILE_MEADOW)
+			continue;
+
+		float blend = 0.0f;
+		int   b     = BiomeAt((float)x + 0.5f, (float)y + 0.5f, blend);
+
+		if (b < 0)
+			continue;
+
+		// 얼룩. 같은 바이오마 안에서도 고르게 칠하지 않는다.
+		float n = SmoothNoise((float)x * 0.11f + 53.0f, (float)y * 0.11f + 29.0f);
+
+		switch (b)
+		{
+		// 광산촌 — 파헤친 자갈 바닥이 드러난다.
+		case VS_MINE:
+			if (n < 0.34f + blend * 0.30f)
+				m_Tiles[y][x] = TILE_SAND;
+
+			break;
+
+		// 농촌 — 갈아 둔 밭이 넓다.
+		case VS_FARM:
+			if (n > 0.46f - blend * 0.24f)
+				m_Tiles[y][x] = TILE_MEADOW;
+
+			break;
+
+		// 변경 요새 — 바람이 들어 풀만 남았다. 나무가 서지 못한다.
+		case VS_FORT:
+			if (n > 0.40f - blend * 0.26f)
+				m_Tiles[y][x] = TILE_MEADOW;
+
+			break;
+
+		// 성지 — 땅이 죽었다. 초지가 사라지고 마른 풀만 남는다.
+		case VS_SHRINE:
+			if (blend > 0.25f)
+				m_Tiles[y][x] = TILE_GRASS;
+
+			break;
+
+		// 어촌 — 물가의 모래가 안쪽까지 들어온다.
+		default:
+			if (n < 0.22f + blend * 0.22f)
+				m_Tiles[y][x] = TILE_SAND;
+
+			break;
+		}
+	}
+}
+
+// 바이오마마다 다른 것이 굴러다닌다.
+void World::ScatterBiomeObjects()
+{
+	for (int y = 0; y < MAP_H; ++y)
+	for (int x = 0; x < MAP_W; ++x)
+	{
+		TileType t = m_Tiles[y][x];
+
+		if (t != TILE_GRASS && t != TILE_MEADOW && t != TILE_SAND)
+			continue;
+
+		if (m_NearPath[y][x])
+			continue;
+
+		float fx = (float)x + 0.5f;
+		float fy = (float)y + 0.5f;
+
+		float blend = 0.0f;
+		int   b     = BiomeAt(fx, fy, blend);
+
+		if (b < 0 || blend < 0.12f)
+			continue;
+
+		// 마을 안쪽은 비워 둔다 — 집과 겹친다.
+		bool inTown = false;
+
+		for (int v = 0; v < VILLAGE_COUNT && !inTown; ++v)
+		{
+			float vx = fx - VILLAGES[v].x;
+			float vy = fy - VILLAGES[v].y;
+
+			inTown = (vx * vx + vy * vy) < (VILLAGE_RADIUS * VILLAGE_RADIUS + 60.0f);
+		}
+
+		if (inTown)
+			continue;
+
+		switch (b)
+		{
+		// 광산촌 — 캐다 만 바위가 널렸다.
+		case VS_MINE:
+			if (Rand01() < 0.018f * blend)
+			{
+				float s = 0.8f + Rand01() * 0.8f;
+
+				Add(OBJ_ROCK, fx, fy, 0.4f * s, 0.35f * s,
+				    38.0f * s, 26.0f * s, true);
+			}
+
+			break;
+
+		// 성지 — 죽은 침엽수가 드문드문 선다.
+		case VS_SHRINE:
+			if (Rand01() < 0.012f * blend)
+			{
+				float s = 0.9f + Rand01() * 0.5f;
+
+				Add(OBJ_PINE, fx, fy, 0.38f, 0.38f,
+				    46.0f * s, 110.0f * s, true);
+			}
+			else if (Rand01() < 0.004f * blend)
+			{
+				Add(OBJ_STUMP, fx, fy, 0.38f, 0.38f, 32.0f, 20.0f, true);
+			}
+
+			break;
+
+		// 어촌 — 물가의 갈대.
+		case VS_SHORE:
+			if (t == TILE_SAND && Rand01() < 0.030f * blend)
+				Add(OBJ_REED, fx, fy, 0.3f, 0.3f, 26.0f, 34.0f, true);
+
+			break;
+
+		// 농촌 — 밭 가장자리의 덤불과 그루터기.
+		case VS_FARM:
+			if (Rand01() < 0.010f * blend)
+			{
+				if (Rand01() > 0.45f)
+					Add(OBJ_BUSH, fx, fy, 0.4f, 0.4f, 34.0f, 28.0f, true);
+				else
+					Add(OBJ_STUMP, fx, fy, 0.38f, 0.38f, 32.0f, 20.0f, true);
+			}
+
+			break;
+
+		default:
+			break;
+		}
+	}
+}
+
 void World::PlaceRuinEntrance()
 {
 	const float cx = RUIN_ENTRY_X;
@@ -554,6 +781,135 @@ void World::PlaceRuinEntrance()
 
 	// 등불 하나. 밤에 멀리서도 보이게 — 블룸이 이걸 집어 준다.
 	Add(OBJ_LANTERN, cx - 3.2f, cy + 0.6f, 0.35f, 0.35f, 26.0f, 44.0f, true);
+}
+
+// 길가의 작은 것들.
+//
+// 마을 사이가 91 타일인데 그 사이에 야영지 셋과 채석장 하나뿐이었다. 20 초를
+// 걷는 동안 볼 것이 없으면 세계가 넓은 게 아니라 비어 있는 것이다.
+//
+// 고리 구간마다 두 곳씩 열 곳. 중간점은 야영지와 채석장이 이미 쓰고 있어
+// 0.30 과 0.70 에 놓고, 길에서 7~10 타일 비켜 세운다 — 길에서 보이되 길을
+// 막지 않는 거리다. 서로 가장 가까운 둘이 34 타일이라 겹쳐 보이지 않는다.
+//
+// 모델을 새로 굽지 않는다. 있는 오브젝트의 조합만으로 "여기서 무슨 일이
+// 있었다" 가 읽히면 된다.
+void World::PlaceWaysides()
+{
+	for (int i = 0; i < VILLAGE_COUNT; ++i)
+	{
+		const VillageDef& a = VILLAGES[i];
+		const VillageDef& b = VILLAGES[(i + 1) % VILLAGE_COUNT];
+
+		float dx = b.x - a.x;
+		float dy = b.y - a.y;
+		float len = sqrtf(dx * dx + dy * dy);
+
+		if (len < 1.0f)
+			continue;
+
+		// 길과 직각인 방향.
+		float px = -dy / len;
+		float py =  dx / len;
+
+		for (int j = 0; j < 2; ++j)
+		{
+			float t    = (j == 0) ? 0.30f : 0.70f;
+			float off  = 7.5f + (float)j * 2.5f;
+			float side = (((i + j) % 2) == 0) ? 1.0f : -1.0f;
+
+			float cx = a.x + dx * t + px * off * side;
+			float cy = a.y + dy * t + py * off * side;
+
+			ClearArea(cx, cy, 6.0f);
+
+			WaysideAt(cx, cy, (i * 2 + j) % WAYSIDE_KIND_COUNT);
+		}
+	}
+}
+
+// 한 곳을 꾸민다. 종류마다 이야기가 다르게 읽혀야 한다.
+void World::WaysideAt(float cx, float cy, int kind)
+{
+	switch (kind)
+	{
+	// 지붕이 내려앉은 농가. 울타리는 한쪽만 남았다.
+	case WAYSIDE_FARMSTEAD:
+		Add(OBJ_HOUSE, cx, cy, 0.9f, 0.9f, 96.0f, 104.0f, true);
+		Add(OBJ_STUMP, cx - 4.4f, cy + 2.6f, 0.4f, 0.4f, 36.0f, 24.0f, true);
+		Add(OBJ_RUBBLE, cx + 3.2f, cy + 1.8f, 0.5f, 0.4f, 44.0f, 26.0f, true);
+
+		for (float x = cx - 4.0f; x <= cx + 1.0f; x += 1.0f)
+			Add(OBJ_FENCE, x, cy + 4.4f, 0.45f, 0.35f, 30.0f, 26.0f, true);
+
+		break;
+
+	// 길을 알리는 돌무덤. 지나는 사람이 하나씩 얹었다.
+	case WAYSIDE_CAIRN:
+		Add(OBJ_ROCK, cx, cy, 0.55f, 0.5f, 56.0f, 40.0f, true);
+		Add(OBJ_ROCK, cx - 1.4f, cy + 0.8f, 0.4f, 0.35f, 40.0f, 28.0f, true);
+		Add(OBJ_ROCK, cx + 1.5f, cy + 0.6f, 0.35f, 0.3f, 34.0f, 24.0f, true);
+		Add(OBJ_BUSH, cx + 2.8f, cy - 1.4f, 0.4f, 0.4f, 34.0f, 28.0f, true);
+
+		break;
+
+	// 바퀴가 빠진 수레. 짐은 그대로다 — 급히 떠났다.
+	case WAYSIDE_CART:
+		Add(OBJ_CRATE, cx, cy, 0.5f, 0.45f, 42.0f, 36.0f, true);
+		Add(OBJ_CRATE, cx + 1.3f, cy + 0.5f, 0.4f, 0.35f, 34.0f, 30.0f, true);
+		Add(OBJ_STUMP, cx - 1.6f, cy + 0.9f, 0.35f, 0.3f, 30.0f, 20.0f, true);
+		Add(OBJ_ROCK,  cx - 3.0f, cy - 1.2f, 0.35f, 0.3f, 32.0f, 22.0f, true);
+
+		break;
+
+	// 길가 사당. 등불이 아직 켜져 있다 — 누가 돌보고 있다.
+	case WAYSIDE_SHRINE:
+		Add(OBJ_PILLAR,  cx, cy, 0.45f, 0.45f, 40.0f, 58.0f, true);
+		Add(OBJ_LANTERN, cx + 1.6f, cy + 0.6f, 0.35f, 0.35f, 26.0f, 44.0f, true);
+		Add(OBJ_ROCK,    cx - 1.8f, cy + 0.8f, 0.35f, 0.3f, 32.0f, 22.0f, true);
+
+		break;
+
+	// 무너진 망루. 변경을 지키던 것이 버려졌다.
+	case WAYSIDE_TOWER:
+		Add(OBJ_PILLAR, cx, cy, 0.6f, 0.6f, 52.0f, 76.0f, true);
+		Add(OBJ_RUBBLE, cx - 2.2f, cy + 1.4f, 0.6f, 0.45f, 50.0f, 30.0f, true);
+		Add(OBJ_RUBBLE, cx + 2.4f, cy + 0.8f, 0.5f, 0.4f, 44.0f, 26.0f, true);
+		Add(OBJ_ROCK,   cx + 0.6f, cy - 2.6f, 0.4f, 0.35f, 38.0f, 26.0f, true);
+
+		break;
+
+	// 식은 모닥불 자리. 누가 밤을 났다.
+	case WAYSIDE_CAMP:
+		Add(OBJ_CAMPFIRE, cx, cy, 0.6f, 0.6f, 44.0f, 38.0f, true);
+		Add(OBJ_STUMP, cx - 2.2f, cy + 0.6f, 0.4f, 0.4f, 34.0f, 22.0f, true);
+		Add(OBJ_STUMP, cx + 2.0f, cy + 1.0f, 0.4f, 0.4f, 32.0f, 22.0f, true);
+		Add(OBJ_CRATE, cx + 0.4f, cy + 2.8f, 0.35f, 0.3f, 30.0f, 26.0f, true);
+
+		break;
+
+	// 들판 한가운데의 우물. 농가는 사라지고 우물만 남았다.
+	case WAYSIDE_WELL:
+		Add(OBJ_WELL, cx, cy, 0.7f, 0.7f, 58.0f, 54.0f, true);
+		Add(OBJ_BUSH, cx - 2.6f, cy + 1.2f, 0.45f, 0.4f, 36.0f, 30.0f, true);
+		Add(OBJ_BUSH, cx + 2.4f, cy - 0.8f, 0.4f, 0.35f, 32.0f, 28.0f, true);
+
+		break;
+
+	// 작은 무덤 몇. 이름은 지워졌다.
+	default:
+		for (int k = 0; k < 4; ++k)
+		{
+			float ox = (float)(k % 2) * 2.2f - 1.1f;
+			float oy = (float)(k / 2) * 2.0f - 1.0f;
+
+			Add(OBJ_PILLAR, cx + ox, cy + oy, 0.3f, 0.3f, 22.0f, 32.0f, true);
+		}
+
+		Add(OBJ_PINE, cx - 3.6f, cy - 1.8f, 0.7f, 0.7f, 64.0f, 92.0f, true);
+
+		break;
+	}
 }
 
 void World::PlaceShore()
@@ -625,6 +981,22 @@ void World::PlaceForest()
 		// 안쪽에는 뭉친 군락
 		float clump = SmoothNoise((float)x * 0.075f + 31.0f, (float)y * 0.075f + 17.0f);
 
+		// 마을 둘레는 그 마을의 성격을 따른다.
+		//
+		// 요새는 사방이 트여 있어야 변경을 지킬 수 있고, 광산촌은 파헤쳐져
+		// 나무가 남지 않았다. 성지는 반대로 죽은 숲이 마을을 둘러싼다.
+		{
+			float blend = 0.0f;
+			int   b     = BiomeAt(fx, fy, blend);
+
+			if (b == VS_FORT || b == VS_MINE)
+				density *= 1.0f - blend * 0.92f;
+			else if (b == VS_SHRINE)
+				density *= 1.0f + blend * 0.75f;
+			else if (b == VS_SHORE)
+				density *= 1.0f - blend * 0.55f;
+		}
+
 		if (clump > 0.60f)
 		{
 			float c = (clump - 0.60f) * 2.4f;
@@ -653,6 +1025,14 @@ void World::PlaceForest()
 
 		// 북쪽 숲은 침엽수, 남쪽은 활엽수로 갈라 지역감을 준다.
 		ObjectType kind = ((float)y < LAKE_CY - 10.0f && Rand01() > 0.35f) ? OBJ_PINE : OBJ_TREE;
+
+		// 성지 둘레는 침엽수만 선다. 죽은 숲이 보이게.
+		{
+			float blend = 0.0f;
+
+			if (BiomeAt(fx, fy, blend) == VS_SHRINE && blend > 0.2f)
+				kind = OBJ_PINE;
+		}
 
 		Add(kind,
 		    fx + (Rand01() - 0.5f) * 0.55f,

@@ -1439,6 +1439,56 @@ void Game::PushMapSnapshot()
 		j += '}';
 	}
 
+	j += "],\"waysides\":[";
+
+	// 길가 지물. 자리는 World 가 고리 구간에서 계산하므로 같은 식을 쓴다.
+	{
+		static const wchar_t* WAYSIDE_LABEL[WAYSIDE_KIND_COUNT] =
+		{
+			L"폐가", L"돌무덤", L"수레", L"사당",
+			L"망루", L"야영터", L"우물", L"무덤",
+		};
+
+		bool first = true;
+
+		for (int i = 0; i < VILLAGE_COUNT; ++i)
+		{
+			const VillageDef& a = VILLAGES[i];
+			const VillageDef& b = VILLAGES[(i + 1) % VILLAGE_COUNT];
+
+			float dx = b.x - a.x;
+			float dy = b.y - a.y;
+			float len = sqrtf(dx * dx + dy * dy);
+
+			if (len < 1.0f)
+				continue;
+
+			float px = -dy / len;
+			float py =  dx / len;
+
+			for (int k = 0; k < 2; ++k)
+			{
+				float t    = (k == 0) ? 0.30f : 0.70f;
+				float off  = 7.5f + (float)k * 2.5f;
+				float side = (((i + k) % 2) == 0) ? 1.0f : -1.0f;
+
+				if (!first)
+					j += ',';
+
+				first = false;
+
+				j += '{';
+				AppendNum(j, "x", a.x + dx * t + px * off * side, 1);
+				j += ',';  AppendNum(j, "y", a.y + dy * t + py * off * side, 1);
+
+				j += ",\"name\":";
+				AppendJsonString(j, WAYSIDE_LABEL[(i * 2 + k) % WAYSIDE_KIND_COUNT]);
+
+				j += '}';
+			}
+		}
+	}
+
 	j += "],\"entry\":{";
 	AppendNum(j, "x", RUIN_ENTRY_X, 1);
 	j += ',';  AppendNum(j, "y", RUIN_ENTRY_Y, 1);

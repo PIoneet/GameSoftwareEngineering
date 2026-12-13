@@ -135,6 +135,38 @@ const float RUIN_ENTRY_Y = 50.4f;
 // 이 거리 안에 서면 내려갈 수 있다.
 const float RUIN_ENTRY_RANGE = 2.6f;
 
+// 마을 둘레의 땅이 그 마을의 성격을 띠는 거리.
+//
+// 마을 사이가 91 타일이다. 34 면 가운데 23 타일이 어느 쪽도 아닌 들판으로
+// 남는다 — 경계가 맞닿으면 땅이 칼로 자른 듯 갈려 보인다.
+const float BIOME_RADIUS = 34.0f;
+
+// 어촌 옆의 만.
+//
+// 그레이미어는 "호숫가 어촌" 인데 물에서 51 타일 떨어져 있었다. 마을을 옮기면
+// 오각형과 마을 간 20 초 규격이 깨지므로 물을 마을 옆으로 가져왔다.
+const float BAY_CX = 195.4f;
+const float BAY_CY = 188.8f;
+const float BAY_RX = 21.0f;
+const float BAY_RY = 17.0f;
+
+// 길가에 놓는 것들. 고리 구간마다 둘씩 열 곳이다.
+enum WaysideKind
+{
+	WAYSIDE_FARMSTEAD,   // 지붕이 내려앉은 농가
+	WAYSIDE_CAIRN,       // 길을 알리는 돌무덤
+	WAYSIDE_CART,        // 바퀴가 빠진 수레
+	WAYSIDE_SHRINE,      // 등불이 켜진 길가 사당
+	WAYSIDE_TOWER,       // 무너진 망루
+	WAYSIDE_CAMP,        // 식은 모닥불 자리
+	WAYSIDE_WELL,        // 들판 한가운데의 우물
+	WAYSIDE_GRAVES,      // 이름이 지워진 무덤 몇
+
+	WAYSIDE_KIND_COUNT
+};
+
+const int WAYSIDE_COUNT = VILLAGE_COUNT * 2;
+
 // 한 방의 범위 (양 끝 포함)
 struct Room
 {
@@ -178,6 +210,17 @@ private:
 
 	// 폐허로 내려가는 입구. 채석장이 무너진 자리다.
 	void PlaceRuinEntrance();
+
+	// 마을마다 둘레의 땅이 다르다. outBlend 는 0(가장자리)~1(한복판).
+	int  BiomeAt(float x, float y, float& outBlend) const;
+
+	void PlaceShoreBay();        // 어촌 옆의 만
+	void PaintBiomes();          // 마을 둘레의 땅을 물들인다
+	void ScatterBiomeObjects();  // 바이오마마다 다른 것이 굴러다닌다
+
+	// 길가의 작은 것들. 마을 사이가 비어 있지 않게.
+	void PlaceWaysides();
+	void WaysideAt(float cx, float cy, int kind);
 
 	// 거점 주변을 비운다 — 숲이 야영지 위에 자라지 않게.
 	void ClearArea(float cx, float cy, float radius);
