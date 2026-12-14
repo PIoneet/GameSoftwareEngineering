@@ -23,6 +23,7 @@ void PlayerStats::Reset()
 	meat      = 0;
 	hides     = 0;
 	hideArmor = 0;
+	bowLevel  = 0;
 
 	Recalc(true);
 }
@@ -72,7 +73,7 @@ void PlayerStats::Recalc(bool healToFull)
 
 	// 레벨업으로 자동으로 오르는 몫 + 직접 투자한 몫
 	maxHp   = 60 + (level - 1) * 8 + invested[STAT_VITALITY] * 12;
-	attack  =  8 + (level - 1) * 1 + invested[STAT_POWER]    * 3;
+	attack  =  8 + (level - 1) * 1 + invested[STAT_POWER]    * 3 + bowLevel * BOW_STEP;
 	defense =  2 +                   invested[STAT_GUARD]    * 2 + hideArmor;
 
 	if (healToFull)

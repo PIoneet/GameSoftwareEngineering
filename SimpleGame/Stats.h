@@ -18,6 +18,12 @@ const int MEAT_HEAL = 14;
 // 방어 1 을 올리는 데 드는 가죽.
 const int HIDE_PER_ARMOR = 3;
 
+// 활을 한 번 벼릴 때마다 오르는 공격력.
+const int BOW_STEP = 3;
+
+// 벼리는 값. 등급이 오를수록 비싸진다 — 돈이 늘 모자라야 상점이 뜻을 가진다.
+inline int ForgeCost(int level) { return 18 + level * 14; }
+
 struct PlayerStats
 {
 	int level;
@@ -41,6 +47,9 @@ struct PlayerStats
 	// 가죽을 덧댄 횟수. 능력치 포인트와 별개로 방어를 올린다 —
 	// 사냥으로 얻는 다른 길이다.
 	int hideArmor;
+
+	// 활을 벼린 횟수. 돈으로 사는 공격력이다.
+	int bowLevel;
 
 	void Reset();
 

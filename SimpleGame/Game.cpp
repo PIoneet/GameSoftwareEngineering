@@ -650,6 +650,64 @@ void Game::SpawnBandits()
 	}
 }
 
+// 가까이 있는 중간 보스. 화면 위 체력바에 쓴다.
+//
+// 거리로 거르는 이유는 보스가 폐허 저쪽 끝에 있어도 체력바가 뜨면
+// 싸우고 있지 않은데 싸우는 것처럼 보이기 때문이다.
+MonsterActor* Game::NearbyBoss() const
+{
+	if (m_Player == 0)
+		return 0;
+
+	const std::vector<Actor*>& all = m_Scene.All();
+
+	const float RANGE = 16.0f;
+
+	for (size_t i = 0; i < all.size(); ++i)
+	{
+		if (all[i]->Kind() != ACTOR_MONSTER)
+			continue;
+
+		MonsterActor* m = (MonsterActor*)all[i];
+
+		if (!m->IsBoss() || m->IsDying())
+			continue;
+
+		float dx = m->WorldX() - m_Player->WorldX();
+		float dy = m->WorldY() - m_Player->WorldY();
+
+		if (dx * dx + dy * dy <= RANGE * RANGE)
+			return m;
+	}
+
+	return 0;
+}
+
+NpcActor* Game::PartyMember(int index) const
+{
+	const std::vector<Actor*>& all = m_Scene.All();
+
+	int n = 0;
+
+	for (size_t i = 0; i < all.size(); ++i)
+	{
+		if (all[i]->Kind() != ACTOR_NPC)
+			continue;
+
+		NpcActor* npc = (NpcActor*)all[i];
+
+		if (!npc->InParty() || npc->IsDying())
+			continue;
+
+		if (n == index)
+			return npc;
+
+		++n;
+	}
+
+	return 0;
+}
+
 int Game::PartySize() const
 {
 	const std::vector<Actor*>& all = m_Scene.All();
@@ -2111,7 +2169,7 @@ UpdateContext Game::MakeUpdateContext()
 	ctx.playerX = (m_Player != 0) ? m_Player->WorldX() : 0.0f;
 	ctx.playerY = (m_Player != 0) ? m_Player->WorldY() : 0.0f;
 
-	ctx.paused = m_DialogueOpen || m_StatsOpen;
+	ctx.paused = m_DialogueOpen || m_StatsOpen || m_ShopOpen;
 
 	// 밤이 깊으면 기회 점수가 올라간다 (§14-7). 화면이 반쯤 어두워진 뒤부터
 	// 밤으로 센다 — 해가 기울자마자 산적이 담대해지면 너무 이르다.
@@ -2163,6 +2221,26 @@ void Game::Update(float dt)
 
 	if (Input::Pressed('b'))
 		m_BestiaryOpen = !m_BestiaryOpen;
+
+	if (Input::Pressed('g') && !m_DialogueOpen)
+	{
+		if (m_ShopOpen)
+		{
+			m_ShopOpen  = false;
+			m_ShopSmith = 0;
+		}
+		else if (m_FocusNpc != 0 && m_FocusNpc->Archetype() == AT_SMITH)
+		{
+			m_ShopOpen  = true;
+			m_ShopSmith = m_FocusNpc;
+		}
+		else if (m_FocusNpc != 0)
+		{
+			Toast(L"대장장이를 찾아라");
+		}
+	}
+
+	UpdateShopInput();
 
 	if (Input::Pressed('c'))
 		m_StatsOpen = !m_StatsOpen;
@@ -2888,6 +2966,13 @@ void Game::RenderUI()
 	                0.46f, 0.45f, 0.42f, 1.0f, FONT_SMALL);
 
 	// ── 상호작용 프롬프트 ──
+	if (!m_DialogueOpen && !m_ShopOpen && m_FocusNpc != 0
+	    && m_FocusNpc->Archetype() == AT_SMITH)
+	{
+		m_R->DrawString(16.0f, (float)m_WinH - 96.0f, L"[G]  대장간",
+		                0.84f, 0.76f, 0.46f, 1.0f, FONT_SMALL);
+	}
+
 	if (!m_DialogueOpen && (m_FocusNpc != 0 || m_FocusSigil || m_FocusEntry))
 	{
 		if (m_FocusNpc != 0)
@@ -2916,6 +3001,9 @@ void Game::RenderUI()
 
 	if (m_DialogueOpen)
 		RenderDialogueBox();
+
+	if (m_ShopOpen)
+		RenderShop();
 
 	if (m_BestiaryOpen)
 		RenderBestiary();
@@ -2985,6 +3073,21 @@ void Game::NoteNearbyCreatures()
 		for (size_t i = 0; i < m_Query.size(); ++i)
 		{
 			CharacterActor* c = (CharacterActor*)m_Query[i];
+
+			// 중간 보스는 종 기록과 **따로** 알린다. 같은 종을 먼저 봤다는
+			// 이유로 보스 등장이 조용히 지나가면 안 된다.
+			if (pass == 1)
+			{
+				MonsterActor* m = (MonsterActor*)c;
+
+				if (m->IsBoss() && !m->Announced())
+				{
+					m->MarkAnnounced();
+
+					swprintf(m_ToastBuf, 96, L"%s — 덩치가 다르다", m->BossName());
+					Toast(m_ToastBuf);
+				}
+			}
 
 			int idx = c->LookIndex();
 
@@ -3066,6 +3169,165 @@ void Game::RenderBestiary()
 	}
 
 	m_R->DrawString(px + 22.0f, py + ph - 26.0f, L"[B]  닫기",
+	                0.60f, 0.58f, 0.54f, 1.0f, FONT_SMALL);
+}
+
+// 대장장이에게서 이만큼 떨어지면 창이 닫힌다. 말 거는 거리(2.2)보다 넉넉히
+// 잡는다 — 창을 보는 동안 조금 밀려도 닫히면 성가시다.
+static const float SHOP_RANGE = 3.6f;
+
+// 상점.
+//
+// 돈이 떨어지기만 하고 쓸 데가 없으면 모을 이유가 없다. 대장장이 앞에서 G.
+//
+// 동료의 강화는 **플레이어 지갑이 아니라 동료 제 주머니에서 나간다.** 동료마다
+// 가진 돈이 달라서 누구를 먼저 벼려 줄지가 선택이 된다 — 데려온 사람이 산적
+// 출신이면 주머니가 두껍다.
+void Game::UpdateShopInput()
+{
+	if (!m_ShopOpen)
+		return;
+
+	// 대장장이에게서 멀어지면 닫힌다. 창만 띄워 놓고 돌아다닐 수는 없다.
+	if (m_ShopSmith == 0 || !m_ShopSmith->alive || m_Player == 0)
+	{
+		m_ShopOpen  = false;
+		m_ShopSmith = 0;
+
+		return;
+	}
+
+	float dx = m_ShopSmith->WorldX() - m_Player->WorldX();
+	float dy = m_ShopSmith->WorldY() - m_Player->WorldY();
+
+	if (dx * dx + dy * dy > SHOP_RANGE * SHOP_RANGE)
+	{
+		m_ShopOpen  = false;
+		m_ShopSmith = 0;
+
+		Toast(L"대장간에서 멀어졌다");
+
+		return;
+	}
+
+	// 1 — 내 활을 벼린다.
+	if (Input::Pressed('1'))
+	{
+		int cost = ForgeCost(m_Stats.bowLevel);
+
+		if (m_Stats.coins < cost)
+		{
+			Toast(L"돈이 모자란다");
+		}
+		else
+		{
+			m_Stats.coins -= cost;
+			++m_Stats.bowLevel;
+
+			m_Stats.Recalc(false);
+
+			swprintf(m_ToastBuf, 96, L"활을 벼렸다 — 공격 %d", m_Stats.attack);
+			Toast(m_ToastBuf);
+		}
+	}
+
+	// 2~5 — 동료의 무기를 벼린다. 그 동료의 돈으로.
+	for (int i = 0; i < PARTY_MAX; ++i)
+	{
+		if (!Input::Pressed((unsigned char)('2' + i)))
+			continue;
+
+		NpcActor* n = PartyMember(i);
+
+		if (n == 0)
+			continue;
+
+		int cost = ForgeCost(n->WeaponLevel());
+
+		if (!n->ForgeWeapon(cost))
+		{
+			swprintf(m_ToastBuf, 96, L"%s 의 주머니가 가볍다", n->Name());
+			Toast(m_ToastBuf);
+		}
+		else
+		{
+			swprintf(m_ToastBuf, 96, L"%s 의 무기를 벼렸다", n->Name());
+			Toast(m_ToastBuf);
+		}
+	}
+}
+
+void Game::RenderShop()
+{
+	const float pw = 520.0f, ph = 268.0f;
+	const float px = (float)m_WinW * 0.5f - pw * 0.5f;
+	const float py = (float)m_WinH * 0.5f - ph * 0.5f;
+
+	Panel(px, py, pw, ph, 0.95f);
+
+	m_R->DrawString(px + 22.0f, py + 38.0f, L"대장간",
+	                0.88f, 0.57f, 0.25f, 1.0f, FONT_TITLE);
+
+	wchar_t purse[96];
+	swprintf(purse, 96, L"내 돈 %d", m_Stats.coins);
+
+	m_R->DrawString(px + 22.0f, py + 64.0f, purse,
+	                0.84f, 0.76f, 0.46f, 1.0f, FONT_SMALL);
+
+	float ly = py + 98.0f;
+
+	// 내 활
+	{
+		int     cost = ForgeCost(m_Stats.bowLevel);
+		wchar_t line[192];
+
+		swprintf(line, 192, L"[1]  내 활  +%d        %d 닢        공격 %d",
+		         m_Stats.bowLevel, cost, m_Stats.attack);
+
+		bool can = (m_Stats.coins >= cost);
+
+		m_R->DrawString(px + 22.0f, ly, line,
+		                can ? 0.86f : 0.48f, can ? 0.82f : 0.46f, can ? 0.72f : 0.44f,
+		                1.0f, FONT_BODY);
+
+		ly += 30.0f;
+	}
+
+	// 동료 — 제 주머니로 벼린다
+	int shown = 0;
+
+	for (int i = 0; i < PARTY_MAX; ++i)
+	{
+		NpcActor* n = PartyMember(i);
+
+		if (n == 0)
+			continue;
+
+		int     cost = ForgeCost(n->WeaponLevel());
+		wchar_t line[192];
+
+		swprintf(line, 192, L"[%d]  %s  %s +%d        %d 닢        주머니 %d",
+		         2 + i, n->Name(), n->Ranged() ? L"활" : L"검",
+		         n->WeaponLevel(), cost, n->Purse());
+
+		bool can = (n->Purse() >= cost);
+
+		m_R->DrawString(px + 22.0f, ly, line,
+		                can ? 0.86f : 0.48f, can ? 0.82f : 0.46f, can ? 0.72f : 0.44f,
+		                1.0f, FONT_BODY);
+
+		ly += 28.0f;
+		++shown;
+	}
+
+	if (shown == 0)
+	{
+		m_R->DrawString(px + 22.0f, ly,
+		                L"동료가 없다. [F] 로 사람을 데려오면 제 돈으로 벼려 준다.",
+		                0.66f, 0.64f, 0.58f, 1.0f, FONT_SMALL);
+	}
+
+	m_R->DrawString(px + 22.0f, py + ph - 26.0f, L"[G]  나가기",
 	                0.60f, 0.58f, 0.54f, 1.0f, FONT_SMALL);
 }
 

@@ -496,7 +496,8 @@ namespace
 	                    int lookIndex, float wx, float wy, float yaw,
 	                    int clip, float animTime,
 	                    int prevClip, float prevTime, float blend,
-	                    float lit, float h = 0.0f, float hurt = 0.0f)
+	                    float lit, float h = 0.0f, float hurt = 0.0f,
+	                    float sizeMul = 1.0f)
 	{
 		if (ctx.meshes == 0 || !ctx.meshes->HasCreatures() || lookIndex < 0)
 			return false;
@@ -523,7 +524,7 @@ namespace
 
 		ctx.r->DrawSkinned(&look.parts[0], (int)look.parts.size(),
 		                   ctx.originX, ctx.originY,
-		                   wx, wy, h, yaw, look.scale,
+		                   wx, wy, h, yaw, look.scale * sizeMul,
 		                   pose.Matrices(), pose.JointCount(),
 		                   look.slotColors, lit, tint);
 
@@ -1063,7 +1064,7 @@ void NpcActor::LandSwing(const UpdateContext& ctx)
 	if (m_Threat == 0)
 		return;
 
-	int damage = 2 + (int)(m_Traits.aggression * 4.0f);
+	int damage = 2 + (int)(m_Traits.aggression * 4.0f) + m_WeaponLevel;
 
 	if (m_Threat->Kind() == ACTOR_PLAYER && ctx.player != 0)
 	{
@@ -1125,6 +1126,11 @@ void NpcActor::SetupFrom(int archetype, unsigned int seed)
 	// 무장한 쪽의 절반이 활을 든다. 시드로 갈라서 회차마다 구성이 달라진다 —
 	// 비무장(주민·농부·성직자)은 애초에 싸우지 않으므로 해당 없다.
 	m_Ranged = m_Armed && (((seed >> 7) & 1u) != 0u);
+
+	// 주머니를 처음부터 채워 둔다. 무기를 든 쪽이 두껍다 — 산적·자경단·병사다.
+	// 죽을 때 굴리지 않고 **들고 있는 값을 그대로 떨어뜨린다.**
+	m_Purse = m_Armed ? (4 + (int)((seed >> 11) % 9u))
+	                  : (int)((seed >> 11) % 4u);
 
 	m_Traits.faith      = Clamp01(def.faith      + Spread(seed, 1));
 	m_Traits.fear       = Clamp01(def.fear       + Spread(seed, 2));
@@ -1197,6 +1203,25 @@ void NpcActor::JoinParty(unsigned int seed)
 
 	m_Threat = 0;
 	m_State  = AG_CALM;
+}
+
+// 제 돈으로 무기를 벼린다.
+//
+// 플레이어의 지갑이 아니라 **동료 제 주머니에서 나간다.** 동료마다 가진 돈이
+// 다르므로 누구를 먼저 벼려 줄지가 선택이 된다.
+bool NpcActor::ForgeWeapon(int cost)
+{
+	if (cost <= 0 || m_Purse < cost)
+		return false;
+
+	m_Purse -= cost;
+	++m_WeaponLevel;
+
+	// 맨손이면 벼릴 것이 없다 — 무기부터 쥐여 준다.
+	if (!m_Armed)
+		m_Armed = true;
+
+	return true;
 }
 
 void NpcActor::LeaveParty()
@@ -1400,11 +1425,9 @@ void NpcActor::DropLoot(const UpdateContext& ctx, int eventKind)
 	if (ctx.scene == 0 || eventKind == EV_MURDER)
 		return;
 
-	unsigned int roll = (unsigned int)(ctx.time * 1000.0f)
-	                  + (unsigned int)(m_Seed * 131.0f);
-
-	// 무기를 든 쪽이 주머니도 두껍다 — 산적·자경단·병사다.
-	int coins = m_Armed ? (4 + (int)(roll % 9u)) : (int)(roll % 4u);
+	// 들고 있던 것을 떨어뜨린다. 주머니가 비었으면 아무것도 안 나온다 —
+	// 동료로 데려가 무기를 벼려 줬다면 그만큼 덜 나오는 게 맞다.
+	int coins = m_Purse;
 
 	if (coins > 0)
 	{
@@ -1746,7 +1769,7 @@ void NpcActor::Update(float dt, const UpdateContext& ctx)
 			{
 				m_ShotCd = BOW_COOLDOWN;
 
-				int damage = 2 + (int)(m_Traits.aggression * 3.0f);
+				int damage = 2 + (int)(m_Traits.aggression * 3.0f) + m_WeaponLevel;
 
 				ShootArrow(ctx, x, y, m_Threat->WorldX(), m_Threat->WorldY(),
 				           damage, m_Faction, false);
@@ -2390,7 +2413,18 @@ void BeastActor::Render(const RenderContext& ctx) const
 //  1레벨 몬스터
 // ─────────────────────────────────────────────────────────────────────────
 
-MonsterActor::MonsterActor(int monsterKind)
+// 중간 보스의 이름. 종마다 하나씩 — 같은 놈을 두 번 만나도 같은 이름이다.
+// 보스의 덩치. 1.8 배쯤이면 같은 종 옆에 서 있을 때 한눈에 다르다.
+static const float BOSS_SIZE = 1.8f;
+
+static const wchar_t* BOSS_NAMES[3] =
+{
+	L"굴을 파는 어미",
+	L"채석장의 주인",
+	L"이름을 잊은 것",
+};
+
+MonsterActor::MonsterActor(int monsterKind, bool boss)
 	: m_MonsterKind(monsterKind)
 {
 	if (m_MonsterKind < 0 || m_MonsterKind > 2)
@@ -2405,7 +2439,25 @@ MonsterActor::MonsterActor(int monsterKind)
 	m_Speed      = def.speed;
 	m_AggroRange = def.aggro;
 
-	cullPad = 110.0f;
+	// 중간 보스. 같은 종인데 덩치와 맷집이 다르다.
+	//
+	// 공격력은 네 배까지 올리지 않는다 — 맷집으로 오래 버티게 하되 한 방에
+	// 죽이지는 않는다. 그래야 활을 쏘며 물러나는 싸움이 된다.
+	// 발은 오히려 **느리게** 한다. 도망칠 틈이 없으면 활이 무의미해진다.
+	if (boss)
+	{
+		m_Boss     = true;
+		m_BossName = BOSS_NAMES[m_MonsterKind];
+
+		m_MaxHp      = def.hp * 5;
+		m_Hp         = m_MaxHp;
+		m_Attack     = def.attack + def.attack / 2;
+		m_XpReward   = def.xp * 6;
+		m_Speed      = def.speed * 0.82f;
+		m_AggroRange = def.aggro + 4.0f;
+	}
+
+	cullPad = boss ? 170.0f : 110.0f;
 }
 
 bool MonsterActor::TakeDamage(int amount, float fromX, float fromY, const UpdateContext& ctx)
@@ -2453,7 +2505,18 @@ void MonsterActor::DropLoot(const UpdateContext& ctx)
 	// 같이 나왔다. 독립이어야 할 확률이 묶여 있었다. 한 번 섞어 갈라 쓴다.
 	unsigned int roll2 = roll * 1664525u + 1013904223u;
 
-	if ((roll % 100u) < 45u)
+	// 보스는 주머니를 쏟는다. 상점이 생겼으니 이게 곧 다음 강화다.
+	if (m_Boss)
+	{
+		PickupActor* purse = new PickupActor(PICKUP_COIN, 60 + (int)(roll % 41u),
+		                                     m_Seed + 1.0f);
+
+		purse->x = WorldX();
+		purse->y = WorldY();
+
+		ctx.scene->Add(purse);
+	}
+	else if ((roll % 100u) < 45u)
 	{
 		PickupActor* coin = new PickupActor(PICKUP_COIN, 3 + (int)(roll % 7u), m_Seed + 1.0f);
 		coin->x = x + 0.4f;
@@ -2691,7 +2754,7 @@ void MonsterActor::Render(const RenderContext& ctx) const
 	if (RenderCreature(ctx, m_Pose, m_PoseReady, m_LookIndex,
 	                   WorldX(), WorldY(), Heading(), m_Clip, m_AnimTime,
 	                   m_PrevClip, m_PrevTime, m_Blend, lit,
-	                   -sink / TILE_H, m_HurtFlash))
+	                   -sink / TILE_H, m_HurtFlash, m_Boss ? BOSS_SIZE : 1.0f))
 		return;
 
 	Draw::Monster(*ctx.r, *ctx.models, sx, sy, lit, ctx.time, m_MonsterKind,

@@ -204,6 +204,16 @@ public:
 	bool InParty() const { return m_InParty; }
 	bool Ranged()  const { return m_Ranged; }
 
+	// ── 주머니와 무기 ──
+	//
+	// 주머니는 **죽을 때 굴리는 수가 아니라 늘 들고 있는 값이다.** 그래야
+	// 동료의 돈으로 무기를 벼릴 수 있고, 벼린 만큼 주머니가 실제로 준다.
+	int  Purse()       const { return m_Purse; }
+	int  WeaponLevel() const { return m_WeaponLevel; }
+
+	// 제 돈으로 무기를 벼린다. 값을 못 치르면 false.
+	bool ForgeWeapon(int cost);
+
 	// 교단에 넘어간다 — 겉은 그대로고 속만 바뀐다 (§2-6).
 	//
 	// covertCultist 만 켜 봐야 아무 일도 없다. 세력이 FC_NONE 이면 수도회도
@@ -324,6 +334,9 @@ private:
 	bool  m_WasArmed    = false;
 
 	bool  m_Ranged      = false;
+
+	int   m_Purse       = 0;   // 들고 다니는 돈
+	int   m_WeaponLevel = 0;   // 벼린 횟수. 피해에 그대로 더한다.
 	float m_ShotCd      = 0.0f;
 };
 
@@ -414,7 +427,9 @@ private:
 class MonsterActor : public CharacterActor
 {
 public:
-	explicit MonsterActor(int monsterKind);
+	// boss 면 중간 보스가 된다 — 같은 종인데 덩치와 맷집이 다르다.
+	// 메시를 새로 굽지 않는다. 크기와 수치만 올린다.
+	explicit MonsterActor(int monsterKind, bool boss = false);
 
 	int  Kind() const { return ACTOR_MONSTER; }
 	void Update(float dt, const UpdateContext& ctx);
@@ -429,6 +444,14 @@ public:
 	bool IsDying() const { return m_DeathTimer > 0.0f; }
 
 	int MonsterKind() const { return m_MonsterKind; }
+
+	bool           IsBoss() const { return m_Boss; }
+	const wchar_t* BossName() const { return m_BossName; }
+
+	// 등장을 한 번만 알리기 위한 표시. 종 기록과 따로 둔다 — 같은 종을 먼저
+	// 봤다는 이유로 보스 등장이 조용히 지나가면 안 된다.
+	bool Announced() const { return m_Announced; }
+	void MarkAnnounced()   { m_Announced = true; }
 	int Hp()          const { return m_Hp; }
 	int MaxHp()       const { return m_MaxHp; }
 
@@ -442,6 +465,11 @@ private:
 	void Bite(const UpdateContext& ctx);
 
 	int m_MonsterKind;
+
+	// 중간 보스. 이름이 붙고, 덩치가 커지고, 죽으면 주머니가 쏟아진다.
+	bool           m_Boss      = false;
+	bool           m_Announced = false;
+	const wchar_t* m_BossName  = 0;
 	int m_Hp;
 	int m_MaxHp;
 	int m_Attack;

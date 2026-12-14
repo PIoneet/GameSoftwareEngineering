@@ -102,6 +102,9 @@ private:
 	// 지금 따라다니는 동료 수.
 	int PartySize() const;
 
+	// 파티의 n 번째. 파티는 목록이 아니라 씬을 훑어 센다 — PartySize 와 같은 차례다.
+	NpcActor* PartyMember(int index) const;
+
 	// 둘레의 짐승을 본 것으로 적는다. 죽이지 않아도 보면 적힌다.
 	void NoteNearbyCreatures();
 	void RenderBestiary();
@@ -250,6 +253,18 @@ private:
 	// 본 종을 적어 둔다. 몬스터를 스탯 덩어리가 아니라 생태와 공략법을 가진
 	// 것으로 다룬다는 설계(CLAUDE.md 3절)를 화면에 내놓는 자리다.
 	bool              m_BestiaryOpen = false;
+
+	// ── 상점 ──
+	//
+	// 대장장이 앞에서 G. 멀어지면 닫힌다.
+	bool      m_ShopOpen  = false;
+	NpcActor* m_ShopSmith = 0;   // 소유하지 않는다
+
+	// 가까이 있는 중간 보스를 찾는다. 화면 위 체력바에 쓴다.
+	MonsterActor* NearbyBoss() const;
+
+	void UpdateShopInput();
+	void RenderShop();
 	std::vector<char> m_SeenCreature;
 
 	// 폐허에서 올라올 때 입구 앞에 선다. 마을 광장으로 되돌리면 걸어온 길이

@@ -130,6 +130,79 @@ void Game::SpawnRuinMonsters()
 			++made;
 		}
 	}
+
+	// ── 중간 보스 ──
+	//
+	// 시작점에서 **가장 먼 방**에 하나. 폐허를 끝까지 들어갈 이유가 된다.
+	// 들어가자마자 만나면 보스가 아니라 벽이다.
+	if (rooms.size() >= 2)
+	{
+		size_t best     = 0;
+		float  bestDist = -1.0f;
+
+		for (size_t i = 1; i < rooms.size(); ++i)
+		{
+			float cx = (float)(rooms[i].x0 + rooms[i].x1) * 0.5f;
+			float cy = (float)(rooms[i].y0 + rooms[i].y1) * 0.5f;
+
+			float dx = cx - m_World.SpawnX();
+			float dy = cy - m_World.SpawnY();
+
+			float d = dx * dx + dy * dy;
+
+			if (d > bestDist)
+			{
+				bestDist = d;
+				best     = i;
+			}
+		}
+
+		if (best > 0)
+		{
+			const Room& rm = rooms[best];
+
+			float cx = (float)(rm.x0 + rm.x1) * 0.5f;
+			float cy = (float)(rm.y0 + rm.y1) * 0.5f;
+
+			// 방 한가운데가 막혔으면 둘레를 조금씩 밀어 가며 찾는다.
+			// 덩치가 크므로 넉넉히 비어 있어야 한다.
+			bool placed = !m_World.Blocked(cx, cy, 0.7f);
+
+			for (int t = 0; !placed && t < 12; ++t)
+			{
+				rng = rng * 1664525u + 1013904223u;
+
+				float ox = (float)((int)((rng >> 8) % 300) - 150) * 0.01f * 2.0f;
+
+				rng = rng * 1664525u + 1013904223u;
+
+				float oy = (float)((int)((rng >> 8) % 300) - 150) * 0.01f * 2.0f;
+
+				if (!m_World.Blocked(cx + ox, cy + oy, 0.7f))
+				{
+					cx += ox;
+					cy += oy;
+
+					placed = true;
+				}
+			}
+
+			if (placed)
+			{
+				// 종은 폐허 시드로 고른다 — 회차마다 다른 놈이 앉아 있다.
+				rng = rng * 1664525u + 1013904223u;
+
+				MonsterActor* boss = new MonsterActor((int)((rng >> 8) % 3), true);
+
+				boss->x = cx;
+				boss->y = cy;
+
+				boss->SetSeed(7.3f);
+
+				m_Scene.Add(boss);
+			}
+		}
+	}
 }
 
 
@@ -139,6 +212,31 @@ void Game::SpawnRuinMonsters()
 
 void Game::UpdateRuinInput()
 {
+	// ── 중간 보스 체력바 ──
+	//
+	// 보스는 맷집이 두꺼워 머리 위 체력바만으로는 얼마나 깎았는지 가늠이 안 된다.
+	// 싸우는 동안 화면 위에 큼직하게 띄운다.
+	if (MonsterActor* boss = NearbyBoss())
+	{
+		const float bw = 360.0f, bh = 14.0f;
+		const float bx = (float)m_WinW * 0.5f - bw * 0.5f;
+		const float by = 42.0f;
+
+		float frac = (boss->MaxHp() > 0)
+		           ? (float)boss->Hp() / (float)boss->MaxHp() : 0.0f;
+
+		if (frac < 0.0f) frac = 0.0f;
+
+		m_R->DrawQuad(bx - 2.0f, by - 2.0f, bw + 4.0f, bh + 4.0f,
+		              0.06f, 0.05f, 0.05f, 0.88f);
+
+		m_R->DrawQuad(bx, by, bw * frac, bh, 0.62f, 0.16f, 0.14f, 1.0f);
+		m_R->DrawQuad(bx, by, bw * frac, 3.0f, 0.88f, 0.36f, 0.30f, 0.8f);
+
+		m_R->DrawString(bx, by - 8.0f, boss->BossName(),
+		                0.86f, 0.70f, 0.42f, 1.0f, FONT_SMALL);
+	}
+
 	if (m_StatsOpen)
 	{
 		// 능력치 분배 — 남은 포인트가 있을 때만 반응한다.
