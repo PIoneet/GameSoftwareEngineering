@@ -102,6 +102,10 @@ private:
 	// 지금 따라다니는 동료 수.
 	int PartySize() const;
 
+	// 둘레의 짐승을 본 것으로 적는다. 죽이지 않아도 보면 적힌다.
+	void NoteNearbyCreatures();
+	void RenderBestiary();
+
 	// Toast 는 포인터만 보관하므로, 만들어 넘기는 글은 여기 담아 둔다 —
 	// 지역 버퍼를 넘기면 그리는 시점에 이미 사라져 있다.
 	wchar_t m_ToastBuf[96];
@@ -240,6 +244,13 @@ private:
 
 	// 폐허 입구 앞에 서 있는가. 그러면 E 가 내려가는 데 쓰인다.
 	bool      m_FocusEntry = false;
+
+	// ── 베스티어리 ──
+	//
+	// 본 종을 적어 둔다. 몬스터를 스탯 덩어리가 아니라 생태와 공략법을 가진
+	// 것으로 다룬다는 설계(CLAUDE.md 3절)를 화면에 내놓는 자리다.
+	bool              m_BestiaryOpen = false;
+	std::vector<char> m_SeenCreature;
 
 	// 폐허에서 올라올 때 입구 앞에 선다. 마을 광장으로 되돌리면 걸어온 길이
 	// 없던 일이 된다.

@@ -294,6 +294,40 @@ float MeshLibrary::ClipDuration(int clip) const
 //
 // 사람과 다른 점 둘. (1) 파일이 과별로 갈려 있어 모델을 셋 든다. (2) 색이
 // 팔레트 번호가 아니라 RGB 로 바로 적혀 있어 색인을 거치지 않는다.
+// UTF-8 을 wide 로. 한글은 3바이트 한 묶음이고 전부 BMP 안이다.
+std::wstring Utf8ToWide(const std::string& s)
+{
+	std::wstring out;
+	out.reserve(s.size());
+
+	for (size_t i = 0; i < s.size(); )
+	{
+		unsigned char c = (unsigned char)s[i];
+		unsigned int  cp = 0;
+		int           extra = 0;
+
+		if      (c < 0x80) { cp = c;        extra = 0; }
+		else if ((c & 0xE0) == 0xC0) { cp = c & 0x1F; extra = 1; }
+		else if ((c & 0xF0) == 0xE0) { cp = c & 0x0F; extra = 2; }
+		else if ((c & 0xF8) == 0xF0) { cp = c & 0x07; extra = 3; }
+		else { ++i; continue; }   // 이어지는 바이트가 홀로 왔다 — 버린다
+
+		if (i + extra >= s.size())
+			break;
+
+		for (int k = 1; k <= extra; ++k)
+			cp = (cp << 6) | ((unsigned char)s[i + k] & 0x3F);
+
+		i += extra + 1;
+
+		// BMP 밖은 버린다. 이 카탈로그에는 한글과 라틴뿐이다.
+		if (cp <= 0xFFFF)
+			out += (wchar_t)cp;
+	}
+
+	return out;
+}
+
 void MeshLibrary::LoadCreatures(Renderer& r)
 {
 	const char* FAMILY[CRE_FAMILY_COUNT] = { "canine", "cervid", "feline" };
@@ -365,9 +399,18 @@ void MeshLibrary::LoadCreatures(Renderer& r)
 		const JsonValue& sp = species->arr[s];
 
 		CreatureLook look;
-		look.id      = sp.Str("id");
-		look.label   = sp.Str("label");
-		look.counter = sp.Str("counter");
+		look.id    = sp.Str("id");
+		look.label   = Utf8ToWide(sp.Str("label"));
+		look.counter = Utf8ToWide(sp.Str("counter"));
+
+		// 기질은 키로 적혀 있다(dangerous 등). 카탈로그 위쪽의 설명으로 바꾼다.
+		{
+			const JsonValue* temps = cat.Find("temperaments");
+			std::string      key   = sp.Str("temperament");
+
+			if (temps != 0 && !key.empty())
+				look.temperament = Utf8ToWide(temps->Str(key.c_str()));
+		}
 		look.scale   = (float)sp.Num("scale", 1.0);
 
 		std::string fam = sp.Str("family");

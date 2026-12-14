@@ -56,6 +56,9 @@ public:
 
 	void SetSeed(float s) { m_Seed = s; }
 
+	// 어느 프리셋/종으로 그려지고 있는가. 베스티어리가 이걸로 본 종을 기록한다.
+	int LookIndex() const { return m_LookIndex; }
+
 protected:
 	// 축을 나눠 밀어야 벽을 따라 미끄러진다. 실제로 움직였으면 true.
 	bool MoveWithCollision(const World& world, float dx, float dy, float radius);

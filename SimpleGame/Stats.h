@@ -12,6 +12,12 @@ enum StatKind
 // 레벨업에 필요한 경험치. 완만하게 올라간다.
 int XpNeededFor(int level);
 
+// 고기 한 점이 돌려주는 체력. 회복약(30)보다 적다 — 들판에서 구할 수 있으니까.
+const int MEAT_HEAL = 14;
+
+// 방어 1 을 올리는 데 드는 가죽.
+const int HIDE_PER_ARMOR = 3;
+
 struct PlayerStats
 {
 	int level;
@@ -28,9 +34,13 @@ struct PlayerStats
 	int coins;
 	int potions;
 
-	// 사냥의 전리품. 음식과 장비 업그레이드에 쓸 자리를 미리 비워 둔다.
+	// 사냥의 전리품.
 	int meat;
 	int hides;
+
+	// 가죽을 덧댄 횟수. 능력치 포인트와 별개로 방어를 올린다 —
+	// 사냥으로 얻는 다른 길이다.
+	int hideArmor;
 
 	void Reset();
 

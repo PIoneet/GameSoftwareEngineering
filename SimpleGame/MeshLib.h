@@ -6,6 +6,13 @@
 #include "World.h"
 #include "Gltf.h"
 
+// 카탈로그의 UTF-8 을 화면에 뿌릴 wide 로 바꾼다.
+//
+// windows.h 의 MultiByteToWideChar 를 쓰지 않는다 — 헤더로 새면 매크로 사고가
+// 난다(CLAUDE.md 4-5). 한글은 전부 BMP 안이라 서로게이트를 만들 일이 없고,
+// JSON 파서를 손으로 만든 것과 같은 결이다.
+std::wstring Utf8ToWide(const std::string& s);
+
 class Renderer;
 
 // 인물 한 명의 겉모습 — 어떤 파츠를 입고 어떤 색을 쓰는가.
@@ -44,7 +51,13 @@ enum
 struct CreatureLook
 {
 	std::string id;
-	std::string label;      // 한글 이름 — 사건 기록에 쓸 수 있다
+
+	// 화면에 그대로 뿌릴 것은 **wide 로 들고 있는다.** 카탈로그는 UTF-8 인데
+	// DrawString 은 wchar_t 를 받는다. 쓸 때마다 변환하면 매 프레임 도는 일이
+	// 되므로 읽을 때 한 번만 바꾼다.
+	std::wstring label;        // 종 이름
+	std::wstring temperament;  // 기질 — "보면 덤빈다" 처럼 풀어 쓴 말
+	std::wstring counter;      // 공략법
 
 	int   family = -1;
 	float scale  = 1.0f;
@@ -53,9 +66,6 @@ struct CreatureLook
 
 	// 털 · 배털 · 눈. 사람의 slotColors 와 같은 자리를 쓴다 (선형).
 	float slotColors[9];
-
-	// 공략법. 던전밥식 베스티어리의 씨앗이다 — 아직 화면에 쓰지 않는다.
-	std::string counter;
 };
 
 // 건물 한 채를 이루는 조각 하나.

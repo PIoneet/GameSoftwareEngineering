@@ -2161,6 +2161,9 @@ void Game::Update(float dt)
 	if (Input::Pressed('j'))
 		m_JournalOpen = !m_JournalOpen;
 
+	if (Input::Pressed('b'))
+		m_BestiaryOpen = !m_BestiaryOpen;
+
 	if (Input::Pressed('c'))
 		m_StatsOpen = !m_StatsOpen;
 
@@ -2298,6 +2301,8 @@ void Game::Update(float dt)
 			if (m_Hidden.fear[v] > 0)
 				--m_Hidden.fear[v];
 	}
+
+	NoteNearbyCreatures();
 
 	// 하루가 흐른다. 세계는 보는 사람과 무관하게 돈다.
 	m_DayTime += dt;
@@ -2912,6 +2917,9 @@ void Game::RenderUI()
 	if (m_DialogueOpen)
 		RenderDialogueBox();
 
+	if (m_BestiaryOpen)
+		RenderBestiary();
+
 	if (m_JournalOpen)
 		RenderJournal();
 
@@ -2953,6 +2961,112 @@ void Game::RenderDialogueBox()
 
 	m_R->DrawString(px + pw - hw - 20.0f, py + ph - 14.0f, hint,
 	                0.54f, 0.52f, 0.48f, 1.0f, FONT_SMALL);
+}
+
+// 본 짐승을 적어 둔다.
+//
+// 0.5 초마다 둘레를 훑는다. 죽여야 적히는 게 아니라 **보면** 적힌다 —
+// 사슴을 잡지 않고도 사슴이 무엇인지는 알 수 있어야 한다.
+void Game::NoteNearbyCreatures()
+{
+	if (m_Player == 0 || !m_Meshes.HasCreatures())
+		return;
+
+	if ((int)m_SeenCreature.size() != m_Meshes.CreatureCount())
+		m_SeenCreature.assign(m_Meshes.CreatureCount(), 0);
+
+	const float SEE_RANGE = 14.0f;
+
+	for (int pass = 0; pass < 2; ++pass)
+	{
+		m_Scene.QueryNear(m_Player->WorldX(), m_Player->WorldY(), SEE_RANGE,
+		                  (pass == 0) ? ACTOR_BEAST : ACTOR_MONSTER, m_Query);
+
+		for (size_t i = 0; i < m_Query.size(); ++i)
+		{
+			CharacterActor* c = (CharacterActor*)m_Query[i];
+
+			int idx = c->LookIndex();
+
+			if (idx < 0 || idx >= (int)m_SeenCreature.size() || m_SeenCreature[idx])
+				continue;
+
+			m_SeenCreature[idx] = 1;
+
+			const CreatureLook& look = m_Meshes.Creature(idx);
+
+			swprintf(m_ToastBuf, 96, L"%s — 처음 본다. [B] 로 적어 둔다",
+			         look.label.empty() ? L"낯선 짐승" : look.label.c_str());
+
+			Toast(m_ToastBuf);
+		}
+	}
+}
+
+// 베스티어리.
+//
+// 몬스터를 스탯 덩어리가 아니라 생태와 공략법을 가진 것으로 다룬다는 것이
+// 이 게임의 전투 설계다(CLAUDE.md 3절). 그 공략법을 카탈로그에서 읽어만 두고
+// 화면에 내놓지 않으면 설계가 아니라 주석이다.
+void Game::RenderBestiary()
+{
+	const float pw = 560.0f, ph = 320.0f;
+	const float px = (float)m_WinW * 0.5f - pw * 0.5f;
+	const float py = (float)m_WinH * 0.5f - ph * 0.5f;
+
+	Panel(px, py, pw, ph, 0.95f);
+
+	m_R->DrawString(px + 22.0f, py + 38.0f, L"베스티어리",
+	                0.88f, 0.57f, 0.25f, 1.0f, FONT_TITLE);
+
+	int seen  = 0;
+	int total = m_Meshes.CreatureCount();
+
+	for (size_t i = 0; i < m_SeenCreature.size(); ++i)
+		if (m_SeenCreature[i])
+			++seen;
+
+	wchar_t head[96];
+	swprintf(head, 96, L"본 것 %d / %d", seen, total);
+
+	m_R->DrawString(px + 22.0f, py + 64.0f, head,
+	                0.74f, 0.72f, 0.66f, 1.0f, FONT_SMALL);
+
+	if (seen == 0)
+	{
+		m_R->DrawString(px + 22.0f, py + 110.0f,
+		                L"아직 본 것이 없다. 들판으로 나가 보라.",
+		                0.70f, 0.68f, 0.62f, 1.0f, FONT_BODY);
+
+		return;
+	}
+
+	float ly = py + 96.0f;
+
+	for (int i = 0; i < total && ly < py + ph - 42.0f; ++i)
+	{
+		if (i >= (int)m_SeenCreature.size() || !m_SeenCreature[i])
+			continue;
+
+		const CreatureLook& look = m_Meshes.Creature(i);
+
+		// 이름 · 크기 · 기질
+		wchar_t line[192];
+		swprintf(line, 192, L"%s        어깨높이 %.2f m        %s",
+		         look.label.c_str(), look.scale,
+		         look.temperament.empty() ? L"알 수 없다" : look.temperament.c_str());
+
+		m_R->DrawString(px + 22.0f, ly, line, 0.86f, 0.82f, 0.72f, 1.0f, FONT_BODY);
+
+		// 공략법 — 이것이 이 창의 목적이다.
+		m_R->DrawString(px + 36.0f, ly + 20.0f, look.counter.c_str(),
+		                0.62f, 0.78f, 0.70f, 1.0f, FONT_SMALL);
+
+		ly += 46.0f;
+	}
+
+	m_R->DrawString(px + 22.0f, py + ph - 26.0f, L"[B]  닫기",
+	                0.60f, 0.58f, 0.54f, 1.0f, FONT_SMALL);
 }
 
 void Game::RenderJournal()

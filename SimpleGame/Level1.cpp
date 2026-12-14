@@ -161,6 +161,38 @@ void Game::UpdateRuinInput()
 
 		Toast(L"회복약을 마셨다");
 	}
+
+	// ── 사냥의 전리품을 쓴다 ──
+	//
+	// 모으기만 하고 쓸 데가 없으면 사냥할 이유도 없다.
+
+	// R — 고기를 굽는다. 회복약보다 덜 돌려주지만 들판에서 구할 수 있다.
+	if (Input::Pressed('r') && m_Stats.meat > 0 && m_Stats.hp < m_Stats.maxHp)
+	{
+		--m_Stats.meat;
+
+		m_Stats.hp += MEAT_HEAL;
+
+		if (m_Stats.hp > m_Stats.maxHp)
+			m_Stats.hp = m_Stats.maxHp;
+
+		Toast(L"고기를 구워 먹었다");
+	}
+
+	// T — 가죽을 덧댄다. 영구히 방어가 오른다.
+	//
+	// 능력치 분배와 달리 포인트를 쓰지 않는다 — 사냥으로 얻는 다른 길이다.
+	// 한 번에 다 쓰지 않고 정해진 장수씩 받아 가며 올린다.
+	if (Input::Pressed('t') && m_Stats.hides >= HIDE_PER_ARMOR)
+	{
+		m_Stats.hides -= HIDE_PER_ARMOR;
+		++m_Stats.hideArmor;
+
+		m_Stats.Recalc(false);
+
+		swprintf(m_ToastBuf, 96, L"가죽을 덧댔다 — 방어 %d", m_Stats.defense);
+		Toast(m_ToastBuf);
+	}
 }
 
 
@@ -223,7 +255,8 @@ void Game::RenderRuinUI()
 	// 사냥의 전리품은 한 줄 아래. 아직 쓸 데가 없어 모으는 것만 보인다.
 	if (m_Stats.meat > 0 || m_Stats.hides > 0)
 	{
-		swprintf(buf, 192, L"고기 %d      가죽 %d", m_Stats.meat, m_Stats.hides);
+		swprintf(buf, 192, L"고기 %d [R]      가죽 %d / %d [T]",
+		         m_Stats.meat, m_Stats.hides, HIDE_PER_ARMOR);
 		m_R->DrawString(px + 14.0f, py + 128.0f, buf, 0.70f, 0.60f, 0.50f, 1.0f, FONT_SMALL);
 	}
 
