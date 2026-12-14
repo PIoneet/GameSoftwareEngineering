@@ -129,6 +129,16 @@ const float SIGIL_Y = 146.8f;
 //
 // 전에는 폐허에 개발용 `0` 키로만 들어갈 수 있었다. 세계에서 걸어갈 수 있는
 // 곳이 마을과 야영지뿐이면, 아무리 넓어도 돌아다닐 이유가 없다.
+// ── 들판의 보스 소굴 ──
+//
+// 솔레인과 그레이미어를 잇는 구간에서 13타일 비켜선 자리. 두 마을에서 각
+// 47.7타일로, 채석장 입구가 제 두 마을에서 떨어진 거리와 같다.
+//
+// 고리의 **반대편**에 둔 것은 채석장 입구와 겹치지 않게 하기 위해서다 —
+// 둘이 한쪽에 몰리면 나머지 절반이 다시 비어 버린다.
+const float BOSS_LAIR_X = 184.4f;
+const float BOSS_LAIR_Y = 135.5f;
+
 const float RUIN_ENTRY_X = 67.3f;
 const float RUIN_ENTRY_Y = 50.4f;
 
@@ -210,6 +220,7 @@ private:
 
 	// 폐허로 내려가는 입구. 채석장이 무너진 자리다.
 	void PlaceRuinEntrance();
+	void PlaceBossLair();
 
 	// 마을마다 둘레의 땅이 다르다. outBlend 는 0(가장자리)~1(한복판).
 	int  BiomeAt(float x, float y, float& outBlend) const;

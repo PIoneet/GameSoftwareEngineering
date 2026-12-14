@@ -263,6 +263,17 @@ private:
 	// 가까이 있는 중간 보스를 찾는다. 화면 위 체력바에 쓴다.
 	MonsterActor* NearbyBoss() const;
 
+	// 들판의 보스를 소굴에 앉힌다. 잡히면 한참 뒤에 다시 선다 —
+	// 오픈월드에서 한 번 잡으면 영영 비는 자리가 되면 안 된다.
+	void SpawnLairBoss();
+	void MaintainLairBoss(float dt);
+
+	// 소굴의 보스가 살아 있는가. **씬을 보고 추론하지 않고 따로 들고 있는다** —
+	// 마을 씬은 폐허를 드나들 때마다 통째로 다시 서므로, 씬에 없다는 것이
+	// "죽었다" 를 뜻하지 않는다.
+	bool  m_LairBossAlive = true;
+	float m_LairRespawn   = 0.0f;
+
 	void UpdateShopInput();
 	void RenderShop();
 	std::vector<char> m_SeenCreature;

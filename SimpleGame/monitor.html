@@ -568,6 +568,23 @@ function drawMap(d) {
 		g.fillText("채석장", ex, ey - 9);
 	}
 
+	// 보스 소굴. 채석장과 구분되게 붉은 테로 그린다.
+	if (mapData.lair) {
+		const lx = mapData.lair.x * S;
+		const ly = mapData.lair.y * S;
+
+		g.strokeStyle = "rgba(220,110,95,0.9)";
+		g.lineWidth = 2;
+		g.beginPath();
+		g.arc(lx, ly, 6, 0, 6.2832);
+		g.stroke();
+
+		g.fillStyle = "rgba(236,186,170,0.85)";
+		g.font = "10px system-ui, sans-serif";
+		g.textAlign = "center";
+		g.fillText("소굴", lx, ly - 10);
+	}
+
 	// ── 액터 ──
 	// 몬스터와 짐승은 수가 많아 점 하나로, 사람은 세력 색으로 찍는다.
 	const dot = (x, y, color, size) => {

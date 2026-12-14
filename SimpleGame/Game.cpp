@@ -795,7 +795,11 @@ void Game::MaintainWorld(float dt)
 
 		if (k == ACTOR_MONSTER)
 		{
-			if (!((MonsterActor*)a)->IsDying())
+			MonsterActor* m = (MonsterActor*)a;
+
+			// 보스는 들판 마릿수에서 뺀다. 세어 버리면 보스가 살아 있는
+			// 동안 잡몹이 한 마리 줄어든다 — 보스는 별도 예산이다.
+			if (!m->IsDying() && !m->IsBoss())
 				++monsters;
 		}
 		else if (k == ACTOR_NPC)
@@ -811,6 +815,7 @@ void Game::MaintainWorld(float dt)
 	}
 
 	MaintainMonsters(monsters);
+	MaintainLairBoss(0.5f);
 
 	// 주민은 몬스터보다 훨씬 드물게 온다 — 이주는 리젠이 아니다.
 	m_SettleTimer -= 0.5f;
@@ -1005,12 +1010,103 @@ bool Game::SpawnOneMonster(unsigned int& rng, float awayX, float awayY, float aw
 }
 
 // 마을과 마을 사이의 들판을 채운다.
+// 소굴이 비고 나서 다시 설 때까지. 하루가 240초이므로 한나절쯤이다 —
+// 잡고 나서 바로 또 서면 보스가 아니라 사냥터가 된다.
+static const float LAIR_RESPAWN_TIME = 150.0f;
+
+// 들판의 보스. 소굴 한가운데에 하나.
+//
+// 폐허의 보스와 달리 **종이 고정이다.** 소굴은 늘 같은 자리에 있고 지물도
+// 그대로라, 안에 앉은 놈까지 회차마다 바뀌면 "저기 그놈이 있다" 가 성립하지
+// 않는다. 폐허는 들어갈 때마다 새로 굽는 곳이라 반대로 해도 된다.
+void Game::SpawnLairBoss()
+{
+	// 가장 험한 놈(wolf_tainted). 들판 보스는 하나뿐이니 아낄 이유가 없다.
+	MonsterActor* boss = new MonsterActor(2, true);
+
+	boss->x = BOSS_LAIR_X;
+	boss->y = BOSS_LAIR_Y;
+
+	boss->SetSeed(11.7f);
+
+	m_Scene.Add(boss);
+}
+
+// 소굴을 지킨다. 0.5초마다 불린다(MaintainWorld 와 같은 주기).
+//
+// 죽었는지를 **씬으로 판단하지 않는다.** 마을 씬은 폐허를 드나들 때마다
+// 통째로 다시 서기 때문에, 씬에 보스가 없다는 것은 "죽었다" 가 아니라
+// "아직 안 놓았다" 일 수도 있다.
+//
+//   실제 구멍: 처음엔 씬을 훑어 판단했더니, 보스를 잡고 폐허에 내려갔다
+//   올라오면 씬이 새로 서면서 보스가 그 자리에 되살아났다. 폐허 왕복이
+//   공짜 리셋이 된 것이다.
+void Game::MaintainLairBoss(float dt)
+{
+	// 죽어 있는 동안에는 어느 레벨에 있든 시계가 돈다. 폐허에 숨어서
+	// 기다리나 들판을 걷나 같아야 한다.
+	if (!m_LairBossAlive)
+	{
+		m_LairRespawn -= dt;
+
+		if (m_LairRespawn > 0.0f || m_Level != LEVEL_VILLAGE)
+			return;
+
+		// 플레이어가 소굴 안에 서 있는 동안에는 되살리지 않는다 —
+		// 눈앞에 솟아나면 소굴이 아니라 분수대다.
+		if (m_Player != 0)
+		{
+			float dx = m_Player->WorldX() - BOSS_LAIR_X;
+			float dy = m_Player->WorldY() - BOSS_LAIR_Y;
+
+			if (dx * dx + dy * dy < 26.0f * 26.0f)
+			{
+				m_LairRespawn = 4.0f;
+
+				return;
+			}
+		}
+
+		m_LairBossAlive = true;
+
+		SpawnLairBoss();
+
+		return;
+	}
+
+	// 살아 있다고 알고 있다. 마을에 있을 때만 정말 그런지 확인한다 —
+	// 폐허에 있는 동안에는 마을 씬 자체가 없다.
+	if (m_Level != LEVEL_VILLAGE)
+		return;
+
+	const std::vector<Actor*>& all = m_Scene.All();
+
+	for (size_t i = 0; i < all.size(); ++i)
+	{
+		if (all[i]->Kind() != ACTOR_MONSTER)
+			continue;
+
+		if (((MonsterActor*)all[i])->IsBoss())
+			return;
+	}
+
+	// 없다 — 방금 죽었다.
+	m_LairBossAlive = false;
+	m_LairRespawn   = LAIR_RESPAWN_TIME;
+
+	Toast(L"소굴이 조용해졌다");
+}
+
 void Game::SpawnVillageMonsters()
 {
 	unsigned int rng = 0x51EEDu ^ (unsigned int)(m_Hidden.stir * 7919);
 
 	for (int i = 0; i < MonsterTarget(); ++i)
 		SpawnOneMonster(rng, 0.0f, 0.0f, 0.0f);
+
+	// 잡아 둔 뒤라면 소굴은 비어 있다. 폐허 왕복으로 되살아나면 안 된다.
+	if (m_LairBossAlive)
+		SpawnLairBoss();
 }
 
 // 목표 마릿수. 뒤척임이 커지면 들판이 더 붐빈다 (§13-2 HV_STIR).
@@ -1550,6 +1646,9 @@ void Game::PushMapSnapshot()
 	j += "],\"entry\":{";
 	AppendNum(j, "x", RUIN_ENTRY_X, 1);
 	j += ',';  AppendNum(j, "y", RUIN_ENTRY_Y, 1);
+	j += "},\"lair\":{";
+	AppendNum(j, "x", BOSS_LAIR_X, 1);
+	j += ',';  AppendNum(j, "y", BOSS_LAIR_Y, 1);
 	j += "},\"camps\":[";
 
 	for (int i = 0; i < BANDIT_CAMP_COUNT; ++i)
@@ -2219,8 +2318,21 @@ void Game::Update(float dt)
 	if (Input::Pressed('j'))
 		m_JournalOpen = !m_JournalOpen;
 
+	// 창은 하나씩만 연다.
+	//
+	// 상점과 능력치 창이 같이 떠 있으면 1·2·3 이 **양쪽에서** 먹힌다 —
+	// 활을 벼리면서 능력치 포인트까지 같이 나간다.
 	if (Input::Pressed('b'))
+	{
 		m_BestiaryOpen = !m_BestiaryOpen;
+
+		if (m_BestiaryOpen)
+		{
+			m_StatsOpen = false;
+			m_ShopOpen  = false;
+			m_ShopSmith = 0;
+		}
+	}
 
 	if (Input::Pressed('g') && !m_DialogueOpen)
 	{
@@ -2233,6 +2345,9 @@ void Game::Update(float dt)
 		{
 			m_ShopOpen  = true;
 			m_ShopSmith = m_FocusNpc;
+
+			m_StatsOpen    = false;
+			m_BestiaryOpen = false;
 		}
 		else if (m_FocusNpc != 0)
 		{
@@ -2241,6 +2356,13 @@ void Game::Update(float dt)
 	}
 
 	UpdateShopInput();
+
+	if (Input::Pressed('c') && !m_StatsOpen)
+	{
+		m_BestiaryOpen = false;
+		m_ShopOpen     = false;
+		m_ShopSmith    = 0;
+	}
 
 	if (Input::Pressed('c'))
 		m_StatsOpen = !m_StatsOpen;
@@ -2352,6 +2474,14 @@ void Game::Update(float dt)
 	// 그사이 대상이 죽으면 지워진 액터의 이름을 읽게 된다.
 	if (m_FocusNpc != 0 && !m_FocusNpc->alive)
 		m_FocusNpc = 0;
+
+	// 대장장이가 죽으면 상점도 닫는다. 마을에서도 전투가 열려 있어 산적
+	// 습격에 대장장이가 죽을 수 있다 — 안 비우면 해제된 메모리를 읽는다.
+	if (m_ShopSmith != 0 && !m_ShopSmith->alive)
+	{
+		m_ShopSmith = 0;
+		m_ShopOpen  = false;
+	}
 
 	if (m_TalkingNpc != 0 && !m_TalkingNpc->alive)
 	{
@@ -2901,6 +3031,34 @@ void Game::Panel(float x, float y, float w, float h, float a)
 void Game::RenderUI()
 {
 	wchar_t buf[192];
+
+	// ── 중간 보스 체력바 ──
+	//
+	// 보스는 맷집이 두꺼워 머리 위 체력바만으로는 얼마나 깎았는지 가늠이 안 된다.
+	// 싸우는 동안 화면 위에 큼직하게 띄운다.
+	//
+	// 폐허 분기보다 **앞**에 둔다. 보스는 폐허에도 들판에도 있다.
+	if (MonsterActor* boss = NearbyBoss())
+	{
+		const float bw = 360.0f, bh = 14.0f;
+		const float bx = (float)m_WinW * 0.5f - bw * 0.5f;
+		const float by = 42.0f;
+
+		float frac = (boss->MaxHp() > 0)
+		           ? (float)boss->Hp() / (float)boss->MaxHp() : 0.0f;
+
+		if (frac < 0.0f)
+			frac = 0.0f;
+
+		m_R->DrawQuad(bx - 2.0f, by - 2.0f, bw + 4.0f, bh + 4.0f,
+		              0.06f, 0.05f, 0.05f, 0.88f);
+
+		m_R->DrawQuad(bx, by, bw * frac, bh,   0.62f, 0.16f, 0.14f, 1.0f);
+		m_R->DrawQuad(bx, by, bw * frac, 3.0f, 0.88f, 0.36f, 0.30f, 0.8f);
+
+		m_R->DrawString(bx, by - 8.0f, boss->BossName(),
+		                0.86f, 0.70f, 0.42f, 1.0f, FONT_SMALL);
+	}
 
 	// 폐허에서는 의뢰 대신 전투 정보를 보여준다.
 	if (m_Level == LEVEL_RUIN)

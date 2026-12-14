@@ -247,6 +247,7 @@ void World::Generate()
 
 	PlaceOutposts();
 	PlaceRuinEntrance();
+	PlaceBossLair();
 	PlaceWaysides();
 	PlaceShore();
 	ScatterBiomeObjects();
@@ -742,6 +743,49 @@ void World::ScatterBiomeObjects()
 	}
 }
 
+// 들판의 보스 소굴.
+//
+// 무언가 살고 있다고 읽혀야 한다. 채석장 입구가 "사람이 있었다가 떠난 자리"
+// 라면 여기는 "사람이 오면 안 되는 자리" 다 — 등불을 두지 않는다.
+void World::PlaceBossLair()
+{
+	const float cx = BOSS_LAIR_X;
+	const float cy = BOSS_LAIR_Y;
+
+	ClearArea(cx, cy, 11.0f);
+
+	// 길에서 들어오는 샛길. 솔레인-그레이미어 길목으로 잇는다.
+	CarvePath(cx, cy,
+	          (VILLAGES[1].x + VILLAGES[2].x) * 0.5f,
+	          (VILLAGES[1].y + VILLAGES[2].y) * 0.5f,
+	          1.1f);
+
+	// 한가운데는 맨땅이다. 풀이 자라지 않는다.
+	ForceSand(cx, cy, 6.0f);
+
+	// ── 무너진 선돌 ──
+	// 둘레를 둘러 세운다. 가운데는 비워 둔다 — 보스가 설 자리이고,
+	// 덩치가 1.8배라 넉넉해야 한다.
+	Add(OBJ_PILLAR, cx - 5.2f, cy - 2.2f, 0.5f, 0.5f, 42.0f, 58.0f, true);
+	Add(OBJ_PILLAR, cx + 5.4f, cy - 1.8f, 0.5f, 0.5f, 40.0f, 54.0f, true);
+	Add(OBJ_PILLAR, cx - 1.4f, cy - 5.6f, 0.5f, 0.5f, 44.0f, 60.0f, true);
+	Add(OBJ_PILLAR, cx + 2.6f, cy + 5.2f, 0.5f, 0.5f, 38.0f, 50.0f, true);
+
+	// ── 짓밟힌 돌무더기 ──
+	Add(OBJ_RUBBLE, cx - 3.0f, cy + 3.4f, 0.6f, 0.4f, 50.0f, 28.0f, true);
+	Add(OBJ_RUBBLE, cx + 3.8f, cy + 2.0f, 0.5f, 0.4f, 44.0f, 26.0f, true);
+	Add(OBJ_RUBBLE, cx - 4.4f, cy + 0.6f, 0.5f, 0.4f, 46.0f, 24.0f, true);
+
+	// ── 바위 ──
+	Add(OBJ_ROCK, cx + 1.6f, cy - 3.8f, 0.5f, 0.45f, 54.0f, 36.0f, true);
+	Add(OBJ_ROCK, cx - 2.2f, cy + 6.0f, 0.45f, 0.4f, 44.0f, 30.0f, true);
+
+	// ── 죽은 나무 ──
+	// 살아 있는 나무를 두지 않는다. 여기만 숲이 비어 있어야 눈에 띈다.
+	Add(OBJ_STUMP, cx + 4.6f, cy - 4.2f, 0.45f, 0.4f, 40.0f, 26.0f, true);
+	Add(OBJ_STUMP, cx - 6.0f, cy + 2.8f, 0.4f, 0.4f, 36.0f, 24.0f, true);
+}
+
 void World::PlaceRuinEntrance()
 {
 	const float cx = RUIN_ENTRY_X;
@@ -967,6 +1011,17 @@ void World::PlaceForest()
 
 		if (inTown)
 			continue;
+
+		// 보스 소굴 둘레도 비운다. 가운데 6타일은 ForceSand 가 이미 맨땅이라
+		// 숲이 들어오지 않지만, 그 바깥까지 나무가 차면 멀리서 소굴이 보이지
+		// 않는다 — 들판에 뚫린 자리로 읽혀야 찾아갈 마음이 든다.
+		{
+			float lx = fx - BOSS_LAIR_X;
+			float ly = fy - BOSS_LAIR_Y;
+
+			if (lx * lx + ly * ly < 9.0f * 9.0f)
+				continue;
+		}
 
 		// 가장자리로 갈수록 빽빽해지는 숲 띠
 		int edge = x;

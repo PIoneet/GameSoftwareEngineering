@@ -212,31 +212,6 @@ void Game::SpawnRuinMonsters()
 
 void Game::UpdateRuinInput()
 {
-	// ── 중간 보스 체력바 ──
-	//
-	// 보스는 맷집이 두꺼워 머리 위 체력바만으로는 얼마나 깎았는지 가늠이 안 된다.
-	// 싸우는 동안 화면 위에 큼직하게 띄운다.
-	if (MonsterActor* boss = NearbyBoss())
-	{
-		const float bw = 360.0f, bh = 14.0f;
-		const float bx = (float)m_WinW * 0.5f - bw * 0.5f;
-		const float by = 42.0f;
-
-		float frac = (boss->MaxHp() > 0)
-		           ? (float)boss->Hp() / (float)boss->MaxHp() : 0.0f;
-
-		if (frac < 0.0f) frac = 0.0f;
-
-		m_R->DrawQuad(bx - 2.0f, by - 2.0f, bw + 4.0f, bh + 4.0f,
-		              0.06f, 0.05f, 0.05f, 0.88f);
-
-		m_R->DrawQuad(bx, by, bw * frac, bh, 0.62f, 0.16f, 0.14f, 1.0f);
-		m_R->DrawQuad(bx, by, bw * frac, 3.0f, 0.88f, 0.36f, 0.30f, 0.8f);
-
-		m_R->DrawString(bx, by - 8.0f, boss->BossName(),
-		                0.86f, 0.70f, 0.42f, 1.0f, FONT_SMALL);
-	}
-
 	if (m_StatsOpen)
 	{
 		// 능력치 분배 — 남은 포인트가 있을 때만 반응한다.
